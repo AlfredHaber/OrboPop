@@ -1,624 +1,513 @@
 import { clamp, lerp, smooth, ramp, easeIn, easeOut, backOut, makeRng, TAU } from './util.js';
-import { createHero } from './heroes.js';
+import { createMachine } from './machines.js';
 
 export const W = 1080, H = 1920;
-export const CX = 540, CY = 930, R = 448;
+export const CX = 540, CY = 930, R = 472;
 export const FPS = 60;
-const DT = 1 / FPS;
-const SUBSTEPS = 2;
+const DT = 1 / FPS, SUBSTEPS = 2;
 
-export const TENSION = 2.7;    // seconds of shaking before the explosion
-export const AFTERMATH = 4.05;  // seconds from the explosion back to the first frame
-const REFORM = 2.75;           // seconds after the explosion when the scene rebuilds
-const START = { x: CX, y: CY - R + 92 };
+const LAST_CATCH = 20.8; // seconds; keeps every video under 30
+const SETTLE = 0.9;    // time for the last gaps to close once it is full
+const TENSION = 2.0;   // shaking and cracking before the explosion
+const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
+const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
 
 export class Sim {
   constructor(recipe) {
     this.recipe = recipe;
     this.rng = makeRng(recipe.seed ^ 0x9e3779b9);
-    this.frame = 0;
-    this.frames = recipe.duration * FPS;
-    this.t = 0;
+    this.frame = 0; this.t = 0; this.done = false;
+    this.phase = 'play';
 
-    const cap = recipe.max + 4;
-    this.x = new Float32Array(cap); this.y = new Float32Array(cap);
-    this.vx = new Float32Array(cap); this.vy = new Float32Array(cap);
-    this.size = new Float32Array(cap); this.age = new Float32Array(cap);
-    this.ang = new Float32Array(cap); this.rad = new Float32Array(cap);
+    const cap = 2400, f = () => new Float32Array(cap);
+    this.cap = cap;
+    this.x = f(); this.y = f(); this.vx = f(); this.vy = f();
+    this.size = f(); this.age = f(); this.ang = f(); this.rad = f();
+    this.z = f(); this.vz = f();
     this.color = new Uint8Array(cap); this.dead = new Uint8Array(cap);
-    this.next = new Int32Array(cap);
-    this.head = new Int32Array(0);
+    this.next = new Int32Array(cap); this.head = new Int32Array(1);
     this.n = 0;
 
-    this.events = [];      // sounds that start on this frame
-    this.parts = [];       // sparks, smoke, sprinkles
-    this.shards = [];      // pieces of the broken ring
-    this.shocks = [];      // expanding rings of light
-    this.emits = [];
-    this.shake = 0; this.flash = 0; this.pulse = 0; this.pop = 0;
-    this.fill = 0; this.tension = 0; this.ring = 1; this.glass = 0; this.hole = 0;
-    this.phase = 'play';
-    this.lead = null;      // scripted path of the first ball
-    this.leadShow = 1;
-    this.face = { lx: 0, ly: -1, lid: 0, brow: 0, pupil: 1, dizzy: 0 };
-    this.end = { x: 0, y: 0, s: 1, rot: 0, sx: 1, sy: 1, soot: 0, show: 1 };
-    this.done = new Set();
+    this.batches = [];   // balls being crushed right now
+    this.events = [];    // sounds starting on this frame
+    this.parts = []; this.shocks = []; this.shards = []; this.debris = []; this.pops = [];
+    this.shake = 0; this.flash = 0; this.pulse = 0; this.tension = 0; this.fill = 0;
+    this.ring = 1; this.hole = 0; this.show = 1; this.ballShow = 1; this.swell = 1;
+    this.tint = 0; this.crushes = 0; this.lastColor = -1; this.marks = new Set();
 
-    this.tBoom = recipe.duration - AFTERMATH;
-    this.tFull = this.tBoom - TENSION;
-    this.makeBeats();
-    this.resetHero();
+    this.newMachine();
     this.measure();
-    this.placeFirstBall();
+    this.reset();
+  }
+
+  // Same seed every time, so the scene at the end matches the first frame.
+  newMachine() { this.rng = makeRng(this.recipe.seed ^ 0x9e3779b9); this.machine = createMachine(this.recipe, this); }
+
+  // Free room around the parked machine decides how many balls "full" means.
+  measure() {
+    this.machine.rest(this);
+    const cols = this.machine.colliders();
+    let free = 0;
+    for (let gy = -R; gy <= R; gy += 10) for (let gx = -R; gx <= R; gx += 10) {
+      if (gx * gx + gy * gy < R * R && !cols.some((c) => segDist(c, CX + gx, CY + gy) < c.r)) free++;
+    }
+    this.free = free * 100;
+    this.max = Math.round((this.free * 0.98) / (Math.PI * this.recipe.ballSize ** 2 * 0.97));
+  }
+
+  reset() {
+    this.newMachine();
+    this.batches = []; this.cols = [];
+    this.n = 1; this.fill = 0; this.crushes = 0;
+    [this.x[0], this.y[0]] = this.machine.start;
+    this.vx[0] = this.vy[0] = 0; this.z[0] = 0; this.vz[0] = 0;
+    this.size[0] = 1; this.age[0] = 9; this.ang[0] = 0; this.dead[0] = 0;
+    this.color[0] = this.recipe.firstColor; this.tint = this.recipe.firstColor;
     this.r = this.radiusFor(1);
   }
 
-  // ---- script -------------------------------------------------------------
-
-  makeBeats() {
-    const { max } = this.recipe, rng = this.rng, K = 9;
-    const first = rng.range(2.7, 3.2), last = this.tFull - 0.75;
-    this.beats = [{ t: rng.range(1.2, 1.4), miss: true, to: 1 }];
-    for (let k = 0; k < K; k++) {
-      const t = lerp(first, last, Math.pow(k / (K - 1), 0.85));
-      const to = k === K - 1 ? max : Math.round(Math.pow(max, Math.pow((k + 1) / K, 0.66)));
-      this.beats.push({ t, to, k, from: 0 });
-    }
+  get total() { let n = this.n; for (const b of this.batches) n += b.items.length; return n; }
+  radiusFor(n) {
+    if (this.phase === 'full') return Math.sqrt((this.free * (1.0 + 0.05 * this.tension)) / (this.n * Math.PI * 0.97));
+    return Math.min(this.recipe.ballSize + (24 - this.recipe.ballSize) * Math.pow(n, -0.42), Math.sqrt((this.free * 0.97) / (n * Math.PI * 0.97)));
+  }
+  // Rough 0..1 position in the video, for the progress bar.
+  get progress() {
+    if (this.phase === 'play') return 0.7 * Math.min(1, Math.log(this.total) / Math.log(this.max));
+    if (this.phase === 'full') return 0.7 + (0.12 * (this.t - this.tFull)) / (SETTLE + TENSION);
+    return Math.min(1, 0.82 + (0.18 * this.tau) / (this.tEnd + REBUILD));
   }
 
-  resetHero() {
-    this.hero = createHero(this.recipe.hero, this.recipe.heroColor);
-    this.sq = 0; this.sqv = 0; this.wind = 0; this.strike = 0; this.since = 9; this.toHit = 9;
-    this.beat = this.beats[0];
-    this.cols = []; this.prevCols = null;
-  }
+  // ---- effects used by the machines ------------------------------------------
 
-  // Room left around the character decides how big the balls are, so that the
-  // circle is truly packed when the counter reaches the maximum.
-  measure() {
-    this.idle = 0; this.fill = 1;
-    this.hero.update(this);
-    const cols = this.hero.colliders(this);
-    let inside = 0, free = 0;
-    for (let gy = -R; gy <= R; gy += 14) for (let gx = -R; gx <= R; gx += 14) {
-      if (gx * gx + gy * gy > R * R) continue;
-      inside++;
-      const px = CX + gx, py = CY + gy;
-      if (!cols.some((c) => segDist(c, px, py) < c.r)) free++;
-    }
-    this.fill = 0; this.hero.update(this);
-    const area = Math.PI * R * R * (free / inside);
-    this.rFull = Math.sqrt((area * 0.86) / (this.recipe.max * Math.PI));
-  }
-
-  radiusFor(n) { return this.rFull + Math.max(0, 33 - this.rFull) * Math.pow(n, -0.45); }
-
-  placeFirstBall() {
-    this.n = 1;
-    this.x[0] = START.x; this.y[0] = START.y;
-    this.vx[0] = 0; this.vy[0] = 0;
-    this.size[0] = 1; this.age[0] = 9; this.ang[0] = 0; this.color[0] = 0; this.dead[0] = 0;
-    this.leadShow = 1; this.lead = null;
-    this.kickoff = this.hero.kick || [this.rng.sign() * 430, -60];
-  }
-
-  // ---- helpers the characters use ------------------------------------------
-
-  sound(name, gain = 1, rate = 1, pan = 0) { this.events.push({ name, gain, rate, pan }); }
-
+  sound(name, gain = 1, rate = 1, pan = 0) { if (this.events.length < 14) this.events.push({ name, gain, rate, pan }); }
   spark(x, y, vx, vy, o = {}) {
-    if (this.parts.length > 420) return;
-    this.parts.push({
-      x, y, vx, vy, age: 0, life: 0.6, size: 6, color: '#ffffff', type: 'spark', g: 500, drag: 1.5,
-      rot: this.rng.range(0, TAU), vr: this.rng.range(-8, 8), ...o,
-    });
+    if (this.parts.length > 460) return;
+    this.parts.push({ x, y, vx, vy, age: 0, life: 0.5, size: 5, color: 0, drag: 2.5, g: 0, ...o });
   }
-
   burst(x, y, n, speed, o = {}) {
     for (let i = 0; i < n; i++) {
       const a = this.rng.range(0, TAU), v = speed * this.rng.range(0.25, 1);
-      this.spark(x, y, Math.cos(a) * v, Math.sin(a) * v, {
-        color: this.rng.pick(this.recipe.palette.balls), life: this.rng.range(0.35, 0.8), ...o,
-      });
+      this.spark(x, y, Math.cos(a) * v, Math.sin(a) * v, { life: this.rng.range(0.25, 0.6), ...o });
     }
   }
+  shock(x, y, o = {}) { this.shocks.push({ x, y, age: 0, life: 0.45, size: 200, width: 12, color: -1, ...o }); }
+  pop(x, y, r, color) { if (this.pops.length < 900) this.pops.push({ x, y, r, color, age: 0 }); }
 
-  shock(x, y, o = {}) { this.shocks.push({ x, y, age: 0, life: 0.5, size: 260, width: 14, color: this.recipe.palette.glow, ...o }); }
+  // ---- catching and splitting ----------------------------------------------------
 
-  kick(x, y, radius, power) {
-    for (let i = 0; i < this.n; i++) {
-      const dx = this.x[i] - x, dy = this.y[i] - y, d = Math.hypot(dx, dy) || 1;
-      if (d < radius) {
-        const p = (power * (1 - d / radius)) / d;
-        this.vx[i] += dx * p; this.vy[i] += dy * p;
-      }
+  // Takes every ball that is really inside the machine at this moment.
+  capture(inside, cx, cy, room) {
+    const items = [];
+    for (let i = this.n - 1; i >= 0; i--) {
+      if (!inside(this.x[i], this.y[i])) continue;
+      items.push({ x: this.x[i], y: this.y[i], c: this.color[i], s: this.size[i], a: this.ang[i] });
+      this.remove(i);
     }
+    if (!items.length) return null;
+    const b = { items, cx, cy, room, sx: 1, sy: 1, axis: 0, heat: 0 };
+    this.batches.push(b);
+    return b;
+  }
+  remove(i) {
+    const j = --this.n;
+    if (i === j) return;
+    for (const a of [this.x, this.y, this.vx, this.vy, this.size, this.age, this.ang, this.color, this.z, this.vz, this.dead]) a[i] = a[j];
   }
 
-  // Pick a real ball near a point so a character can grab or slap it.
-  ballNear(x, y) {
-    let best = 0, bd = 1e9;
-    for (let i = 0; i < this.n; i++) {
-      const d = (this.x[i] - x) ** 2 + (this.y[i] - y) ** 2;
-      if (d < bd) { bd = d; best = i; }
-    }
-    return [this.x[best], this.y[best]];
+  // A colour far from both the crushed balls and the previous split.
+  nextColor(items) {
+    const len = this.recipe.colors.length, count = new Array(len).fill(0);
+    for (const it of items) count[it.c]++;
+    const main = count.indexOf(Math.max(...count)), far = (a, b) => { const d = Math.abs(a - b) % len; return Math.min(d, len - d); };
+    const good = [...Array(len).keys()].filter((c) => far(c, main) >= 3 && (this.lastColor < 0 || far(c, this.lastColor) >= 2));
+    this.lastColor = this.rng.pick(good.length ? good : [(main + 5) % len]);
+    return this.lastColor;
   }
 
-  add(x, y, vx, vy) {
-    if (this.n >= this.recipe.max) return;
+  // Every caught ball becomes two, always. If the last split goes past the
+  // target, the balls shrink a little so they still fit exactly.
+  room(k) { return Math.min(k * 2, this.cap - 8 - this.total + k); }
+
+  add(x, y, vx, vy, color) {
+    if (this.n >= this.cap) return;
     const i = this.n++;
     this.x[i] = x; this.y[i] = y; this.vx[i] = vx; this.vy[i] = vy;
-    this.size[i] = this.rng.range(0.88, 1.09);
-    this.age[i] = 0; this.ang[i] = this.rng.range(0, TAU);
-    this.color[i] = Math.floor(this.rng.f() * this.recipe.palette.balls.length);
-    this.dead[i] = 0;
+    this.size[i] = this.rng.range(0.93, 1.04); this.age[i] = 0; this.ang[i] = this.rng.range(0, TAU);
+    this.color[i] = color; this.dead[i] = 0; this.z[i] = 0; this.vz[i] = 0;
   }
 
-  // ---- one frame ------------------------------------------------------------
+  release(b, { dir = null, speed = 640 } = {}) {
+    const k = b.items.length, count = this.room(k), color = this.nextColor(b.items), rng = this.rng;
+    this.batches.splice(this.batches.indexOf(b), 1);
+    const step = this.r * 1.03, need = step * Math.sqrt(count), tight = Math.min(1, b.room / need);
+    const spin = rng.range(0, TAU);
+    for (let i = 0; i < count; i++) {
+      const a = spin + i * 2.39996, d = step * Math.sqrt(i + 0.4) * tight, ux = Math.cos(a), uy = Math.sin(a);
+      const out = dir === null ? speed * (0.5 + 0.6 * rng.f()) : 60 + 150 * (d / (need * tight));
+      const go = dir === null ? 0 : speed * rng.range(0.88, 1.1);
+      this.add(b.cx + ux * d, b.cy + uy * d, ux * out + Math.cos(dir || 0) * go, uy * out + Math.sin(dir || 0) * go, color);
+    }
+    this.celebrate(b.cx, b.cy, k, color);
+    return color;
+  }
+
+  celebrate(x, y, k, color) {
+    const big = clamp(Math.log2(k + 1) / 8);
+    this.crushes++; this.tint = color; this.pulse = Math.max(this.pulse, 0.45 + 0.55 * big);
+    this.shake += 5 + 17 * big;
+    this.shock(x, y, { size: 130 + 260 * big, width: 9 + 13 * big, color, life: 0.4 + 0.15 * big });
+    this.shock(x, y, { size: 70 + 130 * big, width: 7, color: -1, life: 0.3 });
+    this.burst(x, y, 10 + Math.round(26 * big), 500 + 700 * big, { color });
+    const pan = (x - CX) / 600;
+    this.sound('burst', 0.55 + 0.4 * big, 1.35 - 0.5 * big, pan);
+    this.sound('chime', 0.3, 2 ** ([0, 2, 4, 7, 9][this.crushes % 5] / 12 + Math.floor(this.crushes / 5) * 0.25 - 0.25), pan);
+    for (let i = 0; i < Math.min(5, k); i++) this.sound('pop', 0.35, 0.8 + this.rng.f() * 0.7, pan);
+  }
+
+  // ---- one frame -----------------------------------------------------------------------
 
   step() {
     this.events.length = 0;
-    this.frame++;
-    this.t = this.frame * DT;
-    const t = this.t, tau = t - this.tBoom;
-
-    this.phase = tau >= REFORM ? 'reform' : tau >= 0 ? 'after' : t >= this.tFull ? 'full' : 'play';
-    // Idle motion runs backwards into zero at the end, so the loop has no jump.
-    this.idle = this.phase === 'reform' ? t - this.recipe.duration : t;
-
-    this.shake *= Math.exp(-5.5 * DT);
-    this.flash *= Math.exp(-7 * DT);
-    this.pulse *= Math.exp(-4 * DT);
-    this.pop *= Math.exp(-7 * DT);
-
-    if (this.phase === 'play' || this.phase === 'full') this.playFrame(t);
-    else this.afterFrame(tau);
-
-    this.updateFace(t, tau);
-    this.updateEffects();
-    for (let i = 0; i < this.n; i++) {
-      this.age[i] += DT;
-      this.ang[i] += (this.vx[i] * DT) / Math.max(8, this.r);
-    }
+    this.frame++; this.t = this.frame * DT;
+    this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT);
+    let dt = DT;
+    if (this.phase === 'play') this.playFrame();
+    else if (this.phase === 'full') this.fullFrame();
+    else dt = this.afterFrame();
+    this.updateEffects(dt);
+    for (let i = 0; i < this.n; i++) { this.age[i] += dt; this.ang[i] += (this.vx[i] * dt) / Math.max(8, this.r); }
   }
 
-  playFrame(t) {
-    if (this.frame === 1) { this.vx[0] = this.kickoff[0]; this.vy[0] = this.kickoff[1]; this.sound('drop', 0.5); }
-
-    // Where are we between two actions?
-    let next = null, last = null;
-    for (const b of this.beats) { if (b.t > t) { next = b; break; } last = b; }
-    this.toHit = next ? next.t - t : 9;
-    this.since = last ? t - last.t : 9;
-    this.beat = this.since < 0.42 || !next ? last || next : next;
-    this.wind = next ? smooth(ramp(this.toHit, 0.42, 0.06)) : 0;
-    this.strike = last ? Math.exp(-this.since * 7) : 0;
-    this.fill = clamp((this.n - 1) / this.recipe.max);
-
-    if (next && !next.aim && this.toHit < 0.5) {
-      next.aim = this.hero.target(this, next);
-      if (next.k === 0) this.lead = { t0: t, t1: next.t, x: this.x[0], y: this.y[0], vx: this.vx[0], vy: this.vy[0] };
-      this.sound(this.hero.windSound || 'wind', next.miss ? 0.35 : 0.5, 1 + 0.05 * (next.k || 0));
-    }
-    if (last && !last.fired) { last.fired = true; this.fire(last); }
-
-    // Tension: everything trembles while the ring heats up.
-    if (this.phase === 'full') {
-      const u = ramp(t, this.tFull, this.tBoom);
-      if (!this.done.has('full')) {
-        this.done.add('full'); this.sound('riser', 0.9); this.sound('alarm', 0.5); this.pop = 1;
-      }
-      this.tension = u;
-      this.shake = Math.max(this.shake, 3 + 25 * u * u);
-      const beatNo = Math.floor(Math.pow(u, 1.7) * 11);
-      if (!this.done.has('hb' + beatNo)) { this.done.add('hb' + beatNo); this.sound('heart', 0.55 + 0.45 * u, 1 + 0.25 * u); this.pulse = 0.7; this.sqv += 1.6; }
-      for (const c of [0.35, 0.6, 0.8, 0.92]) if (u > c && !this.done.has('c' + c)) {
-        this.done.add('c' + c); this.sound('crack', 0.6 + 0.4 * u, 1.2 - 0.3 * u, this.rng.range(-0.5, 0.5)); this.shake += 9;
-      }
-      const j = 40 + 210 * u;
-      for (let i = 0; i < this.n; i++) {
-        this.vx[i] += (this.rng.f() - 0.5) * j; this.vy[i] += (this.rng.f() - 0.5) * j;
-      }
-    }
-
-    // Body springiness shared by every character.
-    const target = this.wind * 0.13 + this.tension * 0.05 * Math.sin(t * 60);
-    this.sqv += ((target - this.sq) * 620 - this.sqv * 20) * DT;
-    this.sq = clamp(this.sq + this.sqv * DT, -0.3, 0.35);
-
-    this.hero.update(this);
+  playFrame() {
+    const total = this.total;
+    this.fill = clamp(total / this.max);
+    // The machine speeds up as it fills, and catches up if it falls behind.
+    const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.recipe.fillTime), 0.8));
+    this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.recipe.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
+    // Never longer than 30 seconds: past this point the balls it has grow to fit.
+    this.halt = total >= this.max || this.t > LAST_CATCH;
+    this.machine.update(this, DT * this.rate);
     this.moveColliders();
-    this.runEmits();
-
-    this.r += (this.radiusFor(this.n) - this.r) * 0.16;
-    for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS);
-    this.steerLead(t);
+    this.steer();
+    this.r += (this.radiusFor(total) - this.r) * 0.15;
+    for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
+    if (this.halt && !this.batches.length && this.machine.parked) { this.phase = 'full'; this.tFull = this.t; this.sound('jam', 0.8); }
   }
 
-  fire(b) {
-    this.sqv = -5.2;
-    this.shake += b.miss ? 4 : 9 + 5 * this.fill;
-    if (!b.miss) { this.pulse = 1; this.pop = 1; }
-    this.hero.hit(this, b);
-    if (b.miss) return;
-    const delay = this.hero.delay;
-    this.emits.push({ wait: delay, frames: 15, to: b.to, hero: true });
-    if (b.k === 0 && this.hero.swallows) { this.leadShow = 0; this.hidden = delay; }
-  }
-
-  runEmits() {
-    if (this.hidden > 0) {
-      this.hidden -= DT;
-      const [hx, hy] = this.hero.mouth(this);
-      this.x[0] = hx; this.y[0] = hy; this.vx[0] = 0; this.vy[0] = 0;
-      if (this.hidden <= 0) { this.leadShow = 1; this.age[0] = 0; const e = this.hero.emit(this); this.vx[0] = e[2]; this.vy[0] = e[3]; }
+  steer() {
+    const { n, x, y, vx, vy } = this;
+    for (let i = 0; i < n; i++) {
+      const w = this.machine.want(this, x[i], y[i], i);
+      if (!w) continue;
+      const k = Math.min(1, w[2] * DT);
+      vx[i] += (w[0] - vx[i]) * k; vy[i] += (w[1] - vy[i]) * k;
     }
-    for (const e of this.emits) {
-      if (e.wait > 0) { e.wait -= DT; if (e.wait <= 0) this.hero.release?.(this); continue; }
-      if (e.frames <= 0) continue;
-      const amount = Math.ceil((e.to - this.n) / e.frames);
-      e.frames--;
-      // The fuller it gets, the more balls simply split in two where they are.
-      const split = clamp(this.fill * 1.5, 0, 0.8);
-      const before = this.n;
-      for (let i = 0; i < amount; i++) {
-        if (this.rng.f() < split) {
-          const p = Math.floor(this.rng.f() * before), a = this.rng.range(0, TAU), d = this.r * 0.9;
-          this.add(this.x[p] + Math.cos(a) * d, this.y[p] + Math.sin(a) * d, this.vx[p] + Math.cos(a) * 130, this.vy[p] + Math.sin(a) * 130);
-        } else this.add(...this.hero.emit(this));
+  }
+
+  // Full: the balls spread into every last gap, then the ring gives way.
+  fullFrame() {
+    const e = this.t - this.tFull, u = ramp(e, SETTLE, SETTLE + TENSION);
+    this.fill = 1; this.tension = u;
+    this.machine.jam(this, u);
+    this.moveColliders();
+    if (u > 0 && !this.marks.has('riser')) { this.marks.add('riser'); this.sound('riser', 0.95); }
+    if (u > 0) {
+      this.shake = Math.max(this.shake, 2 + 25 * u * u);
+      const b = Math.floor(Math.pow(u, 1.6) * 10);
+      if (!this.marks.has('h' + b)) { this.marks.add('h' + b); this.sound('heart', 0.6 + 0.4 * u, 1 + 0.25 * u); this.pulse = 0.8; }
+      for (const c of [0.2, 0.45, 0.68, 0.84, 0.94]) if (u > c && !this.marks.has('c' + c)) {
+        this.marks.add('c' + c); this.sound('crack', 0.6 + 0.4 * u, 1.25 - 0.3 * u, this.rng.range(-0.5, 0.5)); this.shake += 10;
+        const a = this.rng.range(0, TAU); this.burst(CX + Math.cos(a) * R, CY + Math.sin(a) * R, 14, 520, { color: -1 });
       }
-      if (amount > 0) this.sound('pop', 0.3 + 0.25 * this.rng.f(), 0.8 + (15 - e.frames) * 0.05 + this.rng.f() * 0.15, this.rng.range(-0.5, 0.5));
     }
-    if (this.emits.length && this.emits[0].frames <= 0) this.emits.shift();
-  }
-
-  // The first ball is gently guided so the first catch always lands.
-  steerLead(t) {
-    const L = this.lead;
-    if (!L) return;
-    if (t >= L.t1) { this.lead = null; return; }
-    const T = L.t1 - L.t0, u = (t - L.t0) / T, u2 = u * u, u3 = u2 * u;
-    const [ax, ay] = this.beats[1].aim;
-    const h1 = 2 * u3 - 3 * u2 + 1, h2 = u3 - 2 * u2 + u, h3 = 1 - h1;
-    const nx = h1 * L.x + h2 * T * L.vx + h3 * ax, ny = h1 * L.y + h2 * T * L.vy + h3 * ay;
-    const dx = nx - CX, dy = ny - CY, d = Math.hypot(dx, dy), lim = R - this.r - 4;
-    const k = d > lim ? lim / d : 1;
-    this.x[0] = CX + dx * k; this.y[0] = CY + dy * k;
-    this.vx[0] = (ax - L.x) / T; this.vy[0] = (ay - L.y) / T;
+    const j = u > 0 ? 45 + 170 * u : 150;
+    for (let i = 0; i < this.n; i++) { this.vx[i] += (this.rng.f() - 0.5) * j; this.vy[i] += (this.rng.f() - 0.5) * j; }
+    this.r += (this.radiusFor(this.n) - this.r) * 0.1;
+    for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
+    if (u >= 1) this.boom();
   }
 
   moveColliders() {
-    const cols = this.hero.colliders(this), prev = this.cols;
+    const cols = this.machine.colliders(), prev = this.cols, same = prev.length === cols.length;
+    const v = (a, b) => (same ? clamp((a - b) * FPS, -1700, 1700) : 0);
     cols.forEach((c, i) => {
       const p = prev[i];
-      const lim = (v) => clamp(v * FPS, -1500, 1500);
-      c.vax = p ? lim(c.ax - p.ax) : 0; c.vay = p ? lim(c.ay - p.ay) : 0;
-      c.vbx = p ? lim(c.bx - p.bx) : 0; c.vby = p ? lim(c.by - p.by) : 0;
+      c.vax = v(c.ax, p?.ax); c.vay = v(c.ay, p?.ay); c.vbx = v(c.bx, p?.bx); c.vby = v(c.by, p?.by);
+      const m = c.r + 26;
+      c.x0 = Math.min(c.ax, c.bx) - m; c.x1 = Math.max(c.ax, c.bx) + m; c.y0 = Math.min(c.ay, c.by) - m; c.y1 = Math.max(c.ay, c.by) + m;
     });
     this.cols = cols;
   }
 
-  physics(dt) {
-    const { n, x, y, vx, vy, rad, size, age, next, rng } = this;
-    // Weightless once full, so the balls spread out and pack every gap.
-    const g = (this.phase === 'full' ? 0.04 : this.hero.gravity ?? 1) * (n === 1 ? 1050 : 1050 / (1 + n / 260));
-    const drag = Math.exp(-(n === 1 ? 0.02 : 0.25 + 1.3 * this.fill) * dt);
+  // ---- physics ----------------------------------------------------------------------------
+
+  physics(dt, bounds) {
+    const { n, x, y, vx, vy, rad, size, age, next, dead } = this;
+    const drag = Math.exp(-(bounds === 'screen' ? 1.4 : 0.35 + 2.2 * this.fill) * dt);
     let rmax = 1;
     for (let i = 0; i < n; i++) {
-      vy[i] += g * dt;
       vx[i] *= drag; vy[i] *= drag;
       const sp = vx[i] * vx[i] + vy[i] * vy[i];
-      if (sp > 4.8e6) { const k = 2190 / Math.sqrt(sp); vx[i] *= k; vy[i] *= k; }
+      if (sp > 4.4e6) { const k = 2100 / Math.sqrt(sp); vx[i] *= k; vy[i] *= k; }
       x[i] += vx[i] * dt; y[i] += vy[i] * dt;
-      rad[i] = this.r * size[i] * Math.min(1, 0.35 + age[i] / 0.2);
+      rad[i] = dead[i] ? 0 : this.r * size[i] * Math.min(1, 0.5 + age[i] / 0.16);
       if (rad[i] > rmax) rmax = rad[i];
     }
-
-    const cell = rmax * 2.02, x0 = CX - R - 40, y0 = CY - R - 40;
-    const gw = Math.ceil((2 * R + 80) / cell) + 1;
-    if (this.head.length < gw * gw) this.head = new Int32Array(gw * gw);
+    const cell = rmax * 2.02, gw = Math.ceil(1240 / cell) + 1, gh = Math.ceil(2080 / cell) + 1;
+    if (this.head.length < gw * gh) this.head = new Int32Array(gw * gh);
     const head = this.head;
-    const at = (v, o) => { const c = ((v - o) / cell) | 0; return c < 0 ? 0 : c >= gw ? gw - 1 : c; };
-
+    const cx = (v) => { const c = ((v + 80) / cell) | 0; return c < 0 ? 0 : c >= gw ? gw - 1 : c; };
+    const cy = (v) => { const c = ((v + 80) / cell) | 0; return c < 0 ? 0 : c >= gh ? gh - 1 : c; };
     for (let it = 0; it < 2; it++) {
-      if (n > 1) {
-        head.fill(-1, 0, gw * gw);
-        for (let i = 0; i < n; i++) { const c = at(x[i], x0) + at(y[i], y0) * gw; next[i] = head[c]; head[c] = i; }
-        for (let cy = 0; cy < gw; cy++) for (let cx = 0; cx < gw; cx++) {
-          const c = cx + cy * gw;
-          for (let i = head[c]; i >= 0; i = next[i]) {
-            for (let j = next[i]; j >= 0; j = next[j]) this.pair(i, j);
-            if (cx + 1 < gw) for (let j = head[c + 1]; j >= 0; j = next[j]) this.pair(i, j);
-            if (cy + 1 < gw) {
-              for (let j = head[c + gw]; j >= 0; j = next[j]) this.pair(i, j);
-              if (cx > 0) for (let j = head[c + gw - 1]; j >= 0; j = next[j]) this.pair(i, j);
-              if (cx + 1 < gw) for (let j = head[c + gw + 1]; j >= 0; j = next[j]) this.pair(i, j);
-            }
+      head.fill(-1, 0, gw * gh);
+      for (let i = 0; i < n; i++) { if (dead[i]) continue; const c = cx(x[i]) + cy(y[i]) * gw; next[i] = head[c]; head[c] = i; }
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        const c = gx + gy * gw;
+        for (let i = head[c]; i >= 0; i = next[i]) {
+          for (let j = next[i]; j >= 0; j = next[j]) this.pair(i, j);
+          if (gx + 1 < gw) for (let j = head[c + 1]; j >= 0; j = next[j]) this.pair(i, j);
+          if (gy + 1 < gh) {
+            for (let j = head[c + gw]; j >= 0; j = next[j]) this.pair(i, j);
+            if (gx > 0) for (let j = head[c + gw - 1]; j >= 0; j = next[j]) this.pair(i, j);
+            if (gx + 1 < gw) for (let j = head[c + gw + 1]; j >= 0; j = next[j]) this.pair(i, j);
           }
         }
       }
-      for (const c of this.cols) this.collide(c);
-      const e = n === 1 ? 0.93 : 0.62;
-      for (let i = 0; i < n; i++) {
-        const dx = x[i] - CX, dy = y[i] - CY, lim = R - rad[i], d2 = dx * dx + dy * dy;
-        if (d2 > lim * lim) {
-          const d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
+      if (bounds === 'ring') {
+        for (const c of this.cols) this.collide(c);
+        const e = n < 8 ? 0.9 : 0.6;
+        for (let i = 0; i < n; i++) {
+          const dx = x[i] - CX, dy = y[i] - CY, lim = R - rad[i], d2 = dx * dx + dy * dy;
+          if (d2 <= lim * lim) continue;
+          const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, vn = vx[i] * nx + vy[i] * ny;
           x[i] = CX + nx * lim; y[i] = CY + ny * lim;
-          const vn = vx[i] * nx + vy[i] * ny;
-          if (vn > 0) {
-            vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny;
-            if (vn > 170) this.tick(vn, dx / R);
-            if (n < 40 && vn > 260) this.spark(x[i] + nx * rad[i], y[i] + ny * rad[i], -nx * 160 + rng.range(-90, 90), -ny * 160 + rng.range(-90, 90), { size: 4, life: 0.3 });
-          }
+          if (vn > 0) { vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny; if (vn > 200) this.tick(vn, nx); }
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          if (x[i] < 0) { x[i] = 0; vx[i] *= -0.3; } else if (x[i] > W) { x[i] = W; vx[i] *= -0.3; }
+          if (y[i] < 0) { y[i] = 0; vy[i] *= -0.3; } else if (y[i] > H) { y[i] = H; vy[i] *= -0.3; }
         }
       }
     }
   }
 
   tick(v, pan) {
-    if (this.events.length > 5 || (this.n > 12 && this.rng.f() > 16 / this.n)) return;
-    this.sound(this.n < 12 ? 'bounce' : 'tick', clamp(v / 1300, 0.12, 0.6), this.n < 12 ? 1 + this.rng.f() * 0.12 : 0.85 + this.rng.f() * 0.6, pan * 0.7);
+    if (this.events.length > 3 || (this.n > 10 && this.rng.f() > 10 / this.n)) return;
+    this.sound(this.n < 10 ? 'bounce' : 'tick', clamp(v / 1500, 0.1, 0.45), 0.9 + this.rng.f() * 0.5, pan * 0.7);
   }
 
   pair(i, j) {
     const { x, y, vx, vy, rad } = this;
     const dx = x[j] - x[i], dy = y[j] - y[i], m = rad[i] + rad[j], d2 = dx * dx + dy * dy;
     if (d2 >= m * m || d2 === 0) return;
-    const d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
-    const push = Math.min((m - d) * 0.42, this.r * 0.45);
+    const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = Math.min((m - d) * 0.42, this.r * 0.45);
     x[i] -= nx * push; y[i] -= ny * push; x[j] += nx * push; y[j] += ny * push;
     const vn = (vx[j] - vx[i]) * nx + (vy[j] - vy[i]) * ny;
     if (vn < 0) {
-      const k = -vn * 0.72;
+      const k = -vn * 0.7;
       vx[i] -= nx * k; vy[i] -= ny * k; vx[j] += nx * k; vy[j] += ny * k;
-      if (vn < -240) this.tick(-vn * 0.7, (x[i] - CX) / R);
+      if (vn < -260) this.tick(-vn * 0.7, (x[i] - CX) / R);
     }
   }
 
   collide(c) {
     const { n, x, y, vx, vy, rad } = this;
     const ex = c.bx - c.ax, ey = c.by - c.ay, L2 = ex * ex + ey * ey;
-    const e = n === 1 ? 0.85 : 0.5;
     for (let i = 0; i < n; i++) {
-      if (i === 0 && (this.lead || this.hidden > 0)) continue;
-      const px = x[i] - c.ax, py = y[i] - c.ay;
-      const u = L2 > 0 ? clamp((px * ex + py * ey) / L2) : 0;
+      const X = x[i], Y = y[i];
+      if (X < c.x0 || X > c.x1 || Y < c.y0 || Y > c.y1) continue;
+      const px = X - c.ax, py = Y - c.ay, u = L2 > 0 ? clamp((px * ex + py * ey) / L2) : 0;
       const dx = px - ex * u, dy = py - ey * u, m = c.r + rad[i], d2 = dx * dx + dy * dy;
       if (d2 >= m * m || d2 === 0) continue;
-      const d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
-      x[i] = c.ax + ex * u + nx * m; y[i] = c.ay + ey * u + ny * m;
-      const cvx = lerp(c.vax, c.vbx, u), cvy = lerp(c.vay, c.vby, u);
-      const vn = (vx[i] - cvx) * nx + (vy[i] - cvy) * ny;
-      if (vn < 0) {
-        vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny;
-        // A ball balanced dead-centre on a round head should roll off.
-        if (Math.abs(nx) < 0.08) vx[i] += (this.rng.f() - 0.5) * 60;
-        if (vn < -200) this.tick(-vn, (x[i] - CX) / R);
-      }
+      const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = Math.min(m - d, 14);
+      x[i] += nx * push; y[i] += ny * push;
+      const vn = (vx[i] - lerp(c.vax, c.vbx, u)) * nx + (vy[i] - lerp(c.vay, c.vby, u)) * ny;
+      if (vn < 0) { vx[i] -= 1.35 * vn * nx; vy[i] -= 1.35 * vn * ny; if (vn < -240) this.tick(-vn, (x[i] - CX) / R); }
     }
   }
 
-  // ---- explosion and rebuild -------------------------------------------------
-
-  once(name, tau, at, fn) { if (tau >= at && !this.done.has(name)) { this.done.add(name); fn(); } }
+  // ---- the payoff ------------------------------------------------------------------------------
 
   boom() {
-    const { rng, recipe } = this, pal = recipe.palette;
-    this.sound('boom', 1);
-    this.flash = 1; this.shake = 62; this.ring = 0; this.glass = 0;
-    this.shock(CX, CY, { size: 1300, life: 0.75, width: 46, color: '#ffffff' });
-    this.shock(CX, CY, { size: 900, life: 1.0, width: 26 });
-    const swirl = recipe.ending === 'blackhole';
-    for (let i = 0; i < this.n; i++) {
-      const dx = this.x[i] - CX, dy = this.y[i] - CY, a = Math.atan2(dy, dx) + rng.range(-0.25, 0.25);
-      const v = swirl ? rng.range(500, 2100) : rng.range(700, 2700);
-      this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v - (swirl ? 0 : 250);
-    }
-    for (let k = 0; k < 30; k++) {
-      const a = (k / 30) * TAU, v = rng.range(500, 1500);
-      this.shards.push({ x: CX + Math.cos(a) * R, y: CY + Math.sin(a) * R, a, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200, rot: 0, vr: rng.range(-9, 9), age: 0, len: TAU / 30 * rng.range(0.6, 0.95) });
-    }
-    this.burst(CX, CY, 150, 1900, { size: 11, life: 1.1, g: 300, drag: 1.8 });
-    this.burst(CX, CY, 40, 1300, { size: 20, life: 0.8, color: '#ffffff', g: 0 });
-    // The counter's digits get thrown around too.
-    this.digits = String(recipe.max.toLocaleString('en-US')).split('').map((ch, i, all) => ({
-      ch, ox: (i - (all.length - 1) / 2), vx: (i - (all.length - 1) / 2) * 190 + rng.range(-80, 80), vy: rng.range(-900, -450), vr: rng.range(-7, 7),
-    }));
-    this.glow = pal.glow;
+    this.phase = 'after'; this.tau = 0; this.speed = 1; this.tEnd = ENDING_TIME[this.recipe.ending]; this.tension = 0;
+    this.marks.clear();
+    if (this.recipe.ending !== 'chain') this.breakRing(1);
+    this[this.recipe.ending + 'Start'](this.rng);
   }
 
-  afterFrame(tau) {
-    const { rng, recipe, end } = this, ending = recipe.ending;
-    this.tension = 0; this.wind = 0; this.strike = 0; this.since = 9; this.toHit = 9;
-    if (!this.done.has('boom')) { this.done.add('boom'); this.boom(); }
-    this.tau = tau;
+  once(name, at, fn) { if (this.tau >= at && !this.marks.has(name)) { this.marks.add(name); fn(); } }
 
-    this.once('reset', tau, ending === 'burnt' ? 2.45 : REFORM, () => {
-      this.resetHero(); this.fill = 0;
-      Object.assign(end, { x: 0, y: 0, s: 1, rot: 0, sx: 1, sy: 1, soot: 0, show: 1 });
-    });
-    if (this.phase === 'reform' || this.done.has('reset')) this.idle = this.t - recipe.duration;
-
-    this.moveLoose(tau, ending);
-    this[ending](tau, end);
-
-    this.once('ringback', tau, REFORM - 0.1, () => this.sound('draw', 0.5));
-    this.ring = smooth(ramp(tau, REFORM - 0.1, REFORM + 0.65));
-    this.once('ball', tau, REFORM + 0.55, () => {
-      this.placeFirstBall(); this.r = this.radiusFor(1); this.sound('drop', 0.6, 1.25); this.pop = 0.8;
-      this.burst(START.x, START.y, 10, 260, { size: 5, life: 0.4, g: 0 });
-    });
-    if (this.done.has('ball')) this.leadShow = clamp(backOut(ramp(tau, REFORM + 0.55, REFORM + 0.95)), 0, 1.3);
-
-    this.sqv += (-this.sq * 620 - this.sqv * 20) * DT;
-    this.sq = clamp(this.sq + this.sqv * DT, -0.3, 0.35);
-    this.hero.update(this);
+  breakRing(power) {
+    const { rng } = this;
+    this.ring = 0; this.show = 0; this.flash = power; this.shake = 70 * power; this.sound('boom', 1);
+    this.shock(CX, CY, { size: 1500, life: 0.9, width: 60, color: -1 });
+    this.shock(CX, CY, { size: 1000, life: 1.1, width: 34, color: this.tint });
+    for (let k = 0; k < 34; k++) {
+      const a = (k / 34) * TAU, v = rng.range(500, 1700);
+      this.shards.push({ x: CX + Math.cos(a) * R, y: CY + Math.sin(a) * R, a, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: 0, vr: rng.range(-9, 9), age: 0, len: (TAU / 34) * rng.range(0.6, 0.95), g: 700 });
+    }
+    // The machine itself comes apart.
+    for (const p of this.machine.parts()) {
+      const m = p.pts[Math.floor(p.pts.length / 2)], a = Math.atan2(m[1] - CY, m[0] - CX) + rng.range(-0.6, 0.6), v = rng.range(500, 1300);
+      this.debris.push({ part: { ...p, pts: p.pts.map(([x, y]) => [x - m[0], y - m[1]]) }, x: m[0], y: m[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200, rot: 0, vr: rng.range(-7, 7), age: 0, g: 900 });
+    }
+    this.burst(CX, CY, 170, 2100, { size: 12, life: 1.0, color: -1, drag: 1.6 });
   }
 
-  moveLoose(tau, ending) {
-    if (this.done.has('ball')) return;
-    const { x, y, vx, vy } = this;
-    const hole = ending === 'blackhole';
-    const drag = Math.exp(-(hole ? 2.6 : 0.7) * DT);
+  afterFrame() {
+    // Slow motion right after the bang lets you see every ball fly.
+    const slowEnd = { blast: 0.62, flood: 0.25, blackhole: 0.45, chain: this.tEnd - 1.15 }[this.recipe.ending];
+    const from = this.recipe.ending === 'chain' ? this.tEnd - 1.57 : 0.05, slow = this.tau < from || this.tau > slowEnd ? 1 : 0.24;
+    this.speed = lerp(this.speed ?? 1, slow, 0.16);
+    const dt = DT * this.speed;
+    this.tau += dt;
+    if (this.tau < this.tEnd) this[this.recipe.ending](dt, this.tau);
+    else this.rebuild(this.tau - this.tEnd);
+    return dt;
+  }
+
+  rebuild(e) {
+    if (!this.marks.has('reset')) {
+      this.marks.add('reset'); this.reset(); this.sound('draw', 0.5); this.hole = 0; this.swell = 1; this.ballShow = 0; this.show = 0;
+      this.debris = []; this.shards = [];
+    }
+    this.ring = smooth(ramp(e, 0, 0.6));
+    this.show = clamp(backOut(ramp(e, 0.2, 0.7)), 0, 1.2);
+    this.ballShow = clamp(backOut(ramp(e, 0.6, 0.95)), 0, 1.3);
+    if (e > 0.6 && !this.marks.has('drop')) { this.marks.add('drop'); this.sound('drop', 0.6, 1.2); }
+    if (e >= REBUILD - DT) { this.ring = this.show = this.ballShow = 1; this.done = true; }
+  }
+
+  // 1. Everything blasts out, a third of it straight at the viewer.
+  blastStart(rng) { for (let i = 0; i < this.n; i++) this.launch(i, rng, 0.36); }
+  launch(i, rng, near) {
+    const dx = this.x[i] - CX, dy = this.y[i] - CY, a = Math.atan2(dy, dx) + rng.range(-0.18, 0.18);
+    const v = 500 + 5.2 * Math.hypot(dx, dy) * rng.range(0.6, 1.2);
+    this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v;
+    this.vz[i] = rng.f() < near ? rng.range(0.5, 1.9) : 0;
+  }
+  blast(dt) {
+    const d = Math.exp(-0.35 * dt);
     for (let i = 0; i < this.n; i++) {
       if (this.dead[i]) continue;
-      if (hole && tau > 0.55) {
-        const u = clamp((tau - 0.55) / 1.45);
-        const dx = CX - x[i], dy = CY - y[i], d = Math.hypot(dx, dy) || 1;
-        const pull = 250 + 3300 * u * u, turn = 950 * (1 - u * 0.5), k = 0.1;
-        vx[i] += ((dx / d) * pull - (dy / d) * turn - vx[i]) * k;
-        vy[i] += ((dy / d) * pull + (dx / d) * turn - vy[i]) * k;
-        if (d < 26 + pull * DT) { this.dead[i] = 1; continue; }
-      } else {
-        vx[i] *= drag; vy[i] = vy[i] * drag + (hole ? 0 : 1250 * DT);
+      if (this.vz[i]) { this.z[i] += this.vz[i] * dt; if (this.z[i] > 0.93) { this.dead[i] = 1; continue; } }
+      this.vx[i] *= d; this.vy[i] = this.vy[i] * d + 750 * dt;
+      this.x[i] += this.vx[i] * dt; this.y[i] += this.vy[i] * dt;
+      if (this.y[i] > H + 80 || this.x[i] < -200 || this.x[i] > W + 200) this.dead[i] = 1;
+    }
+  }
+
+  // 2. The ring snaps, the balls swell until they cover the whole screen,
+  //    then they pop in a wave from the middle, like bubble wrap.
+  floodStart(rng) {
+    for (let i = 0; i < this.n; i++) {
+      const a = Math.atan2(this.y[i] - CY, this.x[i] - CX), v = 3.1 * Math.hypot(this.x[i] - CX, this.y[i] - CY) * rng.range(0.8, 1.2);
+      this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v * 1.5;
+    }
+    this.rFlood = Math.sqrt((W * H * 1.24) / (this.n * Math.PI * 0.97));
+  }
+  flood(dt, tau) {
+    if (tau < 1.5) this.r = lerp(this.r, this.rFlood, 1 - Math.exp(-3.6 * dt));
+    if (tau < 1.35) {
+      const pull = 700 * (1 - tau / 1.35);
+      for (let i = 0; i < this.n; i++) { this.vx[i] += Math.sign(this.x[i] - CX) * pull * 0.4 * dt; this.vy[i] += Math.sign(this.y[i] - CY) * pull * dt; }
+    }
+    if (tau < 1.55) for (let s = 0; s < 3; s++) this.physics(dt / 3, 'screen');
+    this.once('grow', 0.3, () => this.sound('stretch', 0.7, 0.8));
+    if (tau > 1.6) {
+      const reach = (tau - 1.6) * 1250; let popped = 0;
+      for (let i = 0; i < this.n; i++) {
+        if (this.dead[i] || Math.hypot(this.x[i] - CX, this.y[i] - CY) > reach) continue;
+        this.dead[i] = 1; popped++; this.pop(this.x[i], this.y[i], this.r, this.color[i]);
+        if (this.rng.f() < 0.35) this.burst(this.x[i], this.y[i], 2, 420, { color: this.color[i], size: 6 });
       }
-      x[i] += vx[i] * DT; y[i] += vy[i] * DT;
-      if (y[i] > H + 60 || (!hole && (x[i] < -300 || x[i] > W + 300))) this.dead[i] = 1;
+      for (let k = 0; k < Math.min(3, popped); k++) this.sound('pop', 0.6, 0.7 + (tau - 1.6) * 0.8 + this.rng.f() * 0.3, this.rng.range(-0.6, 0.6));
+      if (popped) this.shake = Math.max(this.shake, 7);
     }
-    if (hole && tau > 2.1) this.dead.fill(1);
   }
 
-  heroReturns(tau, end) {
-    end.show = tau > REFORM ? 1 : 0;
-    if (tau <= REFORM) return;
-    this.once('return', tau, REFORM, () => this.sound('popin', 0.7));
-    const s = backOut(ramp(tau, REFORM, REFORM + 0.45));
-    Object.assign(end, { x: 0, y: 0, rot: 0, s: 1, sx: s, sy: s });
-  }
-
-  // Ending 1: the character smacks into your screen and slides down it.
-  splat(tau, end) {
-    if (tau > 2.6) { this.heroReturns(tau, end); this.glass = 0; return; }
-    const fly = easeIn(ramp(tau, 0.12, 0.6));
-    end.s = lerp(1, 3.1, fly);
-    end.rot = fly * TAU;
-    const slide = easeIn(ramp(tau, 0.95, 2.4));
-    end.x = (CX - this.hero.x) * fly;
-    end.y = (820 - this.hero.y) * fly + slide * 1900;
-    this.face.dizzy = tau > 0.6 ? 1 : 0;
-    this.once('splat', tau, 0.6, () => { this.sound('splat', 1); this.shake = 48; this.glass = 1; this.sqv = 7; this.sq = 0.3; });
-    this.once('slide', tau, 1.0, () => this.sound('squeak', 0.6));
-    if (tau > 0.6) { end.sx = 1.1; end.sy = 0.92 + 0.12 * slide; end.rot = Math.sin(tau * 3) * 0.05; }
-    if (tau > 2.1) this.glass = 1 - ramp(tau, 2.1, 2.6);
-  }
-
-  // Ending 2: everything is sucked into a black hole that becomes the first ball.
-  blackhole(tau, end) {
-    this.once('suck', tau, 0.5, () => this.sound('suck', 0.9));
-    this.hole = tau > 0.4 && tau < 2.35 ? smooth(ramp(tau, 0.4, 1.0)) * (1 - smooth(ramp(tau, 2.1, 2.35))) : 0;
-    if (tau > 0.55 && tau < 2.0 && this.frame % 2 === 0) {
-      const a = rngAngle(this), d = this.rng.range(300, 620);
-      this.spark(CX + Math.cos(a) * d, CY + Math.sin(a) * d, -Math.cos(a) * d * 2, -Math.sin(a) * d * 2, { life: 0.42, g: 0, drag: 0, size: 6 });
+  // 3. It bursts, freezes, and is dragged back into a black hole.
+  blackholeStart(rng) {
+    for (let i = 0; i < this.n; i++) {
+      const a = Math.atan2(this.y[i] - CY, this.x[i] - CX) + rng.range(-0.25, 0.25), v = rng.range(500, 2300);
+      this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v;
     }
-    this.once('blip', tau, 2.15, () => {
-      this.sound('sparkle', 0.8); this.flash = 0.35; this.shock(CX, CY, { size: 620, life: 0.7, width: 18 });
-      this.burst(CX, CY, 46, 900, { size: 7, life: 0.7, g: 0 });
-    });
-    if (tau > 2.3) { this.heroReturns(tau, end); return; }
-    const out = easeOut(ramp(tau, 0, 0.6)), u = ramp(tau, 0.6, 2.05), pull = easeIn(u);
-    const ang = -1.2 + u * u * 11, rad = 250 * out * (1 - pull);
-    end.x = Math.cos(ang) * rad + (CX - this.hero.x) * pull;
-    end.y = Math.sin(ang) * rad + (CY - this.hero.y) * pull;
-    end.rot = out * 1.5 + u * u * 14;
-    end.s = Math.max(0.001, 1 - pull);
-    end.show = tau < 2.05 ? 1 : 0;
-    this.face.dizzy = tau > 0.8 ? 1 : 0;
   }
-
-  // Ending 3: smoke clears, the character is burnt black and just blinks.
-  burnt(tau, end) {
-    const hx = this.hero.x, hy = this.hero.y;
-    if (tau < 1.5 && this.frame % 3 === 0) this.spark(hx + this.rng.range(-130, 130), hy + this.rng.range(-120, 60), this.rng.range(-30, 30), this.rng.range(-190, -80), { type: 'smoke', size: 46, life: 1.2, g: -60, color: '#8a8190' });
-    this.once('cough', tau, 1.25, () => {
-      this.sound('cough', 0.9); this.sqv = -5;
-      for (let i = 0; i < 9; i++) this.spark(hx, hy - 10, this.rng.range(-170, 170), this.rng.range(-240, -60), { type: 'smoke', size: 36, life: 0.9, g: -80, color: '#a79eae' });
-    });
-    if (tau < 2.45) {
-      end.soot = 1;
-      end.rot = Math.sin(tau * 46) * 0.13 * ramp(tau, 2.0, 2.4);
+  blackhole(dt, tau) {
+    this.once('suck', 0.45, () => this.sound('suck', 0.95));
+    this.hole = smooth(ramp(tau, 0.35, 0.9)) * (1 - smooth(ramp(tau, 1.98, 2.15)));
+    const drag = Math.exp(-2.6 * dt), u = clamp((tau - 0.5) / 1.4), k = 1 - Math.exp(-6.5 * dt);
+    for (let i = 0; i < this.n; i++) {
+      if (this.dead[i]) continue;
+      if (tau > 0.5) {
+        const dx = CX - this.x[i], dy = CY - this.y[i], d = Math.hypot(dx, dy) || 1, pull = 250 + 3400 * u * u, turn = 1000 * (1 - u * 0.5);
+        this.vx[i] += ((dx / d) * pull - (dy / d) * turn - this.vx[i]) * k;
+        this.vy[i] += ((dy / d) * pull + (dx / d) * turn - this.vy[i]) * k;
+        if (d < 30 + pull * dt) { this.dead[i] = 1; continue; }
+      } else { this.vx[i] *= drag; this.vy[i] *= drag; }
+      this.x[i] += this.vx[i] * dt; this.y[i] += this.vy[i] * dt;
     }
-    this.once('rattle', tau, 2.0, () => this.sound('rattle', 0.7));
-    this.once('clean', tau, 2.45, () => {
-      this.sound('popin', 0.8); this.sqv = -5;
-      for (let i = 0; i < 26; i++) { const a = rngAngle(this), v = this.rng.range(120, 460); this.spark(hx, hy, Math.cos(a) * v, Math.sin(a) * v, { type: 'smoke', size: 50, life: 0.75, g: 0, drag: 3, color: '#3b3440' }); }
+    this.once('nova', 1.98, () => {
+      this.dead.fill(1); this.flash = 0.75; this.shake = 40; this.sound('boom', 0.75, 1.25); this.sound('sparkle', 0.7);
+      this.shock(CX, CY, { size: 1300, life: 0.7, width: 34, color: -1 });
+      for (let i = 0; i < 200; i++) { const a = this.rng.range(0, TAU), v = this.rng.range(300, 2300); this.spark(CX, CY, Math.cos(a) * v, Math.sin(a) * v, { color: i % this.recipe.colors.length, life: this.rng.range(0.3, 0.8), size: 11, drag: 2 }); }
     });
   }
 
-  // Ending 4: launched like a rocket, fireworks, then falls back into place.
-  rocket(tau, end) {
-    const lift = easeIn(ramp(tau, 0.15, 0.95));
-    this.once('launch', tau, 0.1, () => this.sound('launch', 0.8));
-    if (tau < 0.95) {
-      end.y = -1500 * lift; end.sy = 1 + 0.35 * lift; end.sx = 1 - 0.18 * lift; end.rot = Math.sin(tau * 40) * 0.05;
-      for (let i = 0; i < 4; i++) this.spark(this.hero.x + this.rng.range(-50, 50), this.hero.y + end.y + 130, this.rng.range(-120, 120), this.rng.range(300, 900), { size: 13, life: 0.5, g: 0, color: this.rng.pick(['#ffd166', '#ff8c42', '#ffffff']) });
-    } else end.show = tau > 2.55 ? 1 : 0;
-    [[1.05, 330, 560], [1.35, 770, 480], [1.65, 520, 820], [1.95, 800, 1010], [2.05, 280, 1040]].forEach(([at, x, y], i) => this.once('fw' + i, tau, at, () => {
-      const color = recipeColor(this, i);
-      this.sound('firework', 0.8, 0.9 + 0.12 * i, (x - CX) / 700); this.shake += 7; this.pulse = 1;
-      this.shock(x, y, { size: 300, life: 0.5, width: 8, color });
-      this.burst(x, y, 44, 780, { size: 10, life: 0.95, g: 330, drag: 2.4, color });
-      this.burst(x, y, 16, 420, { size: 7, life: 0.7, g: 330, drag: 2.4, color: '#ffffff' });
+  // 4. Colour by colour, each group detonates, faster and faster, then the ring goes.
+  chainStart() {
+    const groups = new Map();
+    for (let i = 0; i < this.n; i++) {
+      const wedge = Math.floor((Math.atan2(this.y[i] - CY, this.x[i] - CX) / TAU + 0.5) * 3) % 3;
+      const key = this.color[i] * 4 + wedge;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(i);
+    }
+    let list = [...groups.values()].sort((a, b) => a.length - b.length);
+    // The biggest groups wait: together they are the final explosion.
+    let final = []; while (final.length < this.n * 0.55) final = final.concat(list.pop());
+    while (list.length > 10) { const a = list.shift(); list[0] = a.concat(list[0]); list.sort((p, q) => p.length - q.length); }
+    list.push(final);
+    let t = 0.05;
+    this.chainList = list.map((ids, k) => { const at = t; t += lerp(0.21, 0.075, k / list.length); return { ids, at }; });
+    this.tEnd = t + 1.55;
+  }
+  chain(dt, tau) {
+    this.chainList.forEach((g, k) => this.once('g' + k, g.at, () => {
+      let mx = 0, my = 0; for (const i of g.ids) { mx += this.x[i]; my += this.y[i]; }
+      mx /= g.ids.length; my /= g.ids.length;
+      const c = this.color[g.ids[0]], last = k === this.chainList.length - 1;
+      if (last) { for (const i of g.ids) this.launch(i, this.rng, 0.4); this.breakRing(1); return; }
+      for (const i of g.ids) { this.dead[i] = 1; this.pop(this.x[i], this.y[i], this.r, this.color[i]); if (this.rng.f() < 0.5) { const a = this.rng.range(0, TAU), v = this.rng.range(200, 1100); this.spark(this.x[i], this.y[i], Math.cos(a) * v, Math.sin(a) * v, { color: this.color[i], size: 9, life: this.rng.range(0.3, 0.8) }); } }
+      this.tint = c; this.pulse = 1; this.shake = 22 + 3 * k; this.flash = Math.max(this.flash, 0.12);
+      this.shock(mx, my, { size: 420, width: 20, color: c });
+      this.sound('firework', 0.75, 0.75 + 0.075 * k, (mx - CX) / 600);
     }));
-    if (tau > 2.55) {
-      const u = ramp(tau, 2.55, 3.1);
-      end.y = -1600 * (1 - u * u); end.sx = 1 - 0.12 * (1 - u); end.sy = 1 + 0.2 * (1 - u); end.rot = 0;
-      this.once('land', tau, 3.1, () => { this.sound('thud', 0.9); this.shake += 16; this.sqv = 7; this.burst(this.hero.x, this.hero.y + 120, 16, 420, { size: 6, life: 0.4 }); });
-    }
+    if (this.marks.has('g' + (this.chainList.length - 1))) this.blast(dt);
   }
 
-  // ---- expression and effects --------------------------------------------------
+  // ---- particles -----------------------------------------------------------------------------------
 
-  updateFace(t, tau) {
-    const f = this.face, h = this.hero;
-    let tx = 0, ty = 0, lid = 0, brow = 0, pupil = 1;
-    const after = tau >= 0;
-    if (!after || tau > REFORM + 0.6) {
-      const i = this.n > 40 ? (Math.floor(t * 1.4) * 37) % this.n : 0;
-      const dx = this.x[i] - h.x, dy = this.y[i] - (h.y - 60), d = Math.hypot(dx, dy) || 1;
-      const reach = Math.min(1, d / 160);
-      tx = (dx / d) * reach; ty = (dy / d) * reach;
-    }
-    if (tau > REFORM) { tx *= smooth(ramp(tau, REFORM + 0.6, REFORM + 1)); ty = lerp(0, ty, smooth(ramp(tau, REFORM + 0.6, REFORM + 1))); }
-    if (!after) {
-      const missed = t > this.beats[0].t && t < this.beats[1].t - 0.5;
-      if (missed) { lid = 0.42; brow = -0.9; }
-      else if (this.wind > 0.1) { brow = -1; lid = 0.18; pupil = 1.15; }
-      else if (this.since < 0.6 && this.n > 1) { lid = 0.3; brow = 0.3; }
-      if (this.fill > 0.55) { brow = Math.max(brow, 0.5); }
-      if (this.phase === 'full') { lid = -0.15; brow = 1; pupil = lerp(0.75, 0.35, this.tension); tx = Math.sin(t * 9) * 0.7 * (1 - this.tension); ty = Math.sin(t * 6.3) * 0.3; }
-    } else if (this.recipe.ending === 'burnt' && tau < 2.45) { pupil = 0.55; lid = -0.1; }
-    // Natural blinking, plus the comic slow blink after the explosion.
-    const b = t % 2.9;
-    let blink = b < 0.13 && this.phase !== 'full' && t > 0.5 && !(tau > REFORM) ? Math.sin((b / 0.13) * Math.PI) : 0;
-    if (this.recipe.ending === 'burnt') for (const at of [0.75, 1.0, 1.75]) if (tau > at && tau < at + 0.16) blink = 1;
-    const k = 0.22;
-    f.lx += (tx - f.lx) * k; f.ly += (ty - f.ly) * k;
-    f.lid += (lid - f.lid) * k; f.brow += (brow - f.brow) * k; f.pupil += (pupil - f.pupil) * k;
-    f.blink = blink;
-    if (this.done.has('reset') || !after) f.dizzy = 0;
-  }
-
-  updateEffects() {
+  updateEffects(dt) {
     const step = (p) => {
-      p.age += DT;
-      p.vy += (p.g || 0) * DT;
-      if (p.drag) { const d = Math.exp(-p.drag * DT); p.vx *= d; p.vy *= d; }
-      p.x += (p.vx || 0) * DT; p.y += (p.vy || 0) * DT; p.rot += (p.vr || 0) * DT;
+      p.age += dt; p.vy += (p.g || 0) * dt;
+      if (p.drag) { const d = Math.exp(-p.drag * dt); p.vx *= d; p.vy *= d; }
+      p.x += p.vx * dt; p.y += p.vy * dt; if (p.vr) p.rot += p.vr * dt;
     };
-    for (const p of this.parts) step(p);
-    for (const p of this.shards) { p.g = 900; step(p); }
-    for (const s of this.shocks) s.age += DT;
+    this.parts.forEach(step); this.shards.forEach(step); this.debris.forEach(step);
+    for (const s of this.shocks) s.age += dt;
+    for (const p of this.pops) p.age += dt;
     this.parts = this.parts.filter((p) => p.age < p.life);
     this.shocks = this.shocks.filter((s) => s.age < s.life);
-    this.shards = this.shards.filter((s) => s.age < 2.2);
+    this.pops = this.pops.filter((p) => p.age < 0.26);
+    this.shards = this.shards.filter((s) => s.age < 2);
+    this.debris = this.debris.filter((s) => s.y < H + 500 && s.age < 3);
   }
 }
 
-const rngAngle = (S) => S.rng.range(0, TAU);
-const recipeColor = (S, i) => S.recipe.palette.balls[i % S.recipe.palette.balls.length];
-
-function segDist(c, px, py) {
+export function segDist(c, px, py) {
   const ex = c.bx - c.ax, ey = c.by - c.ay, L2 = ex * ex + ey * ey;
   const u = L2 > 0 ? clamp(((px - c.ax) * ex + (py - c.ay) * ey) / L2) : 0;
   return Math.hypot(px - c.ax - ex * u, py - c.ay - ey * u);

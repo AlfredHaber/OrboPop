@@ -1,10 +1,13 @@
 # OrboPop
 
 Two new satisfying ball videos every day, made on your phone or laptop.
-One ball turns into a thousand, the circle fills up, shakes, and explodes.
+A machine catches balls, crushes them, and lets twice as many out. When the
+circle is completely full it shakes, cracks, and explodes.
 
-- 1080 x 1920, 60 frames per second, 22 to 28 seconds, with sound
-- 8 characters, 4 endings, 8 colour themes, 5 ball styles
+- 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
+- 6 machines (flower, claws, scissors, gears, press, crane), 5 metal styles, 4 endings
+- The number caught is different every time, and it always comes out doubled
+- Every split gets a new colour
 - The end of each video joins its beginning, so it loops
 - Everything runs in the browser: no server, no account, nothing to install
 
@@ -52,8 +55,8 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | File | What it does |
 | --- | --- |
 | `config.js` | Watermark and hashtags |
-| `js/recipe.js` | Picks each day's character, colours, ball count and ending |
-| `js/heroes.js` | The 8 characters |
+| `js/recipe.js` | Picks each day's machine, style, colours and ending |
+| `js/machines.js` | The 6 machines |
 | `js/sim.js` | Ball physics, timing, explosions |
 | `js/scene.js` | Drawing |
 | `js/sound.js` | All sound effects |

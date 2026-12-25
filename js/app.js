@@ -33,13 +33,13 @@ function show() {
   sim = new Sim(recipe);
   scene = new Scene(recipe, canvas, Math.min(0.7, Math.max(0.36, width / 1080)));
   scene.draw(sim); debt = 0; hush();
-  const root = document.documentElement.style, p = recipe.palette;
-  root.setProperty('--accent', p.glow); root.setProperty('--mid', p.bg[0]); root.setProperty('--bg', p.bg[1]);
-  document.querySelector('meta[name=theme-color]').content = p.bg[1];
+  const root = document.documentElement.style;
+  root.setProperty('--accent', recipe.colors[recipe.accent]); root.setProperty('--mid', recipe.backdrop[0]); root.setProperty('--bg', recipe.backdrop[1]);
+  document.querySelector('meta[name=theme-color]').content = recipe.backdrop[1];
   for (const i of [0, 1]) {
     const tab = $('tab' + i), r = dailyRecipe(day.key, i, day.shuffle[i]);
     tab.setAttribute('aria-selected', String(i === slot));
-    tab.querySelector('small').textContent = day.saved[i] ? 'Saved ✓' : r.heroLabel;
+    tab.querySelector('small').textContent = day.saved[i] ? 'Saved ✓' : r.label;
   }
   setPlaying(true);
 }
@@ -54,8 +54,8 @@ function tick(now) {
   let steps = Math.min(3, Math.floor(debt)); debt = steps === 3 ? 0 : debt - steps;
   if (!steps) return;
   while (steps--) {
-    if (sim.frame >= sim.frames - 1) sim = new Sim(recipe);
     sim.step();
+    if (sim.done) sim = new Sim(recipe);
     if (soundOn && mixer) for (const e of sim.events) mixer.play(e, audioCtx.currentTime + 0.02);
   }
   scene.draw(sim);
@@ -108,7 +108,7 @@ async function save() {
     stop = new AbortController();
     const blob = await renderVideo(r, { onProgress: progress, signal: stop.signal });
     const brand = CONFIG.watermark.replace(/[^\w-]+/g, '') || 'video';
-    file = new File([blob], `${brand}_${day.key}_${mine + 1}_${r.hero}.mp4`, { type: 'video/mp4' });
+    file = new File([blob], `${brand}_${day.key}_${mine + 1}_${r.machine}.mp4`, { type: 'video/mp4' });
     day.saved[mine] = true; keepDay();
     const canShare = !!navigator.canShare?.({ files: [file] });
     $('share').hidden = !canShare;

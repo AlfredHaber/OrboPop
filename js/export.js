@@ -47,22 +47,24 @@ export async function renderVideo(recipe, { onProgress = () => {}, signal } = {}
   let aenc;
   try {
     venc.configure(config);
-    for (let i = 0; i < sim.frames; i++) {
+    let frames = 0;
+    for (let i = 0; ; i++) {
       if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
       if (failure) throw failure;
-      if (i) { sim.step(); for (const e of sim.events) events.push({ ...e, t: i / FPS }); }
+      if (i) { sim.step(); if (sim.done) break; for (const e of sim.events) events.push({ ...e, t: i / FPS }); }
+      frames++;
       scene.draw(sim);
       const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
       venc.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
       frame.close();
       if (i % 2 === 0) await pause();
       while (venc.encodeQueueSize > 6 && !failure) await new Promise((r) => setTimeout(r, 4));
-      if (i % 10 === 0) onProgress((i / sim.frames) * 0.94);
+      if (i % 10 === 0) onProgress(sim.progress * 0.94);
     }
     await venc.flush();
     if (failure) throw failure;
 
-    const sound = await renderSoundtrack(events, recipe.duration);
+    const sound = await renderSoundtrack(events, frames / FPS);
     onProgress(0.97);
     aenc = new AudioEncoder({
       output(chunk, meta) {

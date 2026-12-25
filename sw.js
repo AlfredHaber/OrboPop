@@ -1,7 +1,7 @@
 // Lets the app open without internet. Always tries the newest version first.
-const CACHE = 'app-v1';
+const CACHE = 'app-v2';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  ...['app', 'recipe', 'util', 'sim', 'heroes', 'scene', 'sound', 'mp4', 'export'].map((f) => `js/${f}.js`)];
+  ...['app', 'recipe', 'util', 'sim', 'machines', 'scene', 'sound', 'mp4', 'export'].map((f) => `js/${f}.js`)];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
