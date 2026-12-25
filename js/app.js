@@ -134,7 +134,11 @@ async function save() {
 $('save').onclick = save;
 $('sound').onclick = toggleSound;
 $('play').onclick = () => setPlaying(!playing);
-$('shuffle').onclick = () => { day.shuffle[slot]++; day.saved[slot] = false; keepDay(); show(); };
+$('shuffle').onclick = () => {
+  const machine = (i) => dailyRecipe(day.key, i, day.shuffle[i]).machine;
+  do day.shuffle[slot]++; while (machine(slot) === machine(1 - slot)); // two different videos
+  day.saved[slot] = false; keepDay(); show();
+};
 for (const i of [0, 1]) $('tab' + i).onclick = () => { slot = i; show(); };
 $('cancel').onclick = () => stop?.abort();
 $('again').onclick = download;

@@ -1,19 +1,36 @@
 import { clamp, lerp, smooth, ramp, easeIn, easeOut, backOut, makeRng, TAU } from './util.js';
 import { createMachine } from './machines.js';
+import { makeShape } from './shape.js';
 
 export const W = 1080, H = 1920;
 export const CX = 540, CY = 930, R = 472;
 export const FPS = 60;
 const DT = 1 / FPS, SUBSTEPS = 2;
 
+const SPEED = 620;       // balls fly straight at this speed, like billiards
 const LAST_CATCH = 20.8; // seconds; keeps every video under 30
 const SETTLE = 0.9;    // time for the last gaps to close once it is full
 const TENSION = 2.0;   // shaking and cracking before the explosion
 const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
 const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
 
+// The first seconds decide if people stay. This tries a few opening shots and
+// keeps the first one that is caught early and multiplies well.
+function bestKick(recipe) {
+  let best = 0, score = -1e9;
+  for (let kick = 0; kick < 8; kick++) {
+    const S = new Sim({ ...recipe, kick }); let first = 0;
+    while (S.t < 4.5 && (first || S.t < 1.7 || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
+    const s = Math.min(16, S.total) - (first ? Math.max(0, first - 1.6) * 12 : 100);
+    if (s > score) { score = s; best = kick; }
+    if (first && first < 1.7 && S.total >= 5) break;
+  }
+  return best;
+}
+
 export class Sim {
   constructor(recipe) {
+    recipe.kick ??= bestKick(recipe);
     this.recipe = recipe;
     this.rng = makeRng(recipe.seed ^ 0x9e3779b9);
     this.frame = 0; this.t = 0; this.done = false;
@@ -35,6 +52,7 @@ export class Sim {
     this.ring = 1; this.hole = 0; this.show = 1; this.ballShow = 1; this.swell = 1;
     this.tint = 0; this.crushes = 0; this.lastColor = -1; this.marks = new Set();
 
+    this.shape = makeShape(recipe.shape, R); this.help = this.lag = 0;
     this.newMachine();
     this.measure();
     this.reset();
@@ -48,8 +66,8 @@ export class Sim {
     this.machine.rest(this);
     const cols = this.machine.colliders();
     let free = 0;
-    for (let gy = -R; gy <= R; gy += 10) for (let gx = -R; gx <= R; gx += 10) {
-      if (gx * gx + gy * gy < R * R && !cols.some((c) => segDist(c, CX + gx, CY + gy) < c.r)) free++;
+    for (let gy = -560; gy <= 560; gy += 10) for (let gx = -560; gx <= 560; gx += 10) {
+      if (this.shape.inside(gx, gy) && !cols.some((c) => segDist(c, CX + gx, CY + gy) < c.r)) free++;
     }
     this.free = free * 100;
     this.max = Math.round((this.free * 0.98) / (Math.PI * this.recipe.ballSize ** 2 * 0.97));
@@ -187,6 +205,11 @@ export class Sim {
     this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.recipe.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
     // Never longer than 30 seconds: past this point the balls it has grow to fit.
     this.halt = total >= this.max || this.t > LAST_CATCH;
+    // With few balls there is no pull at all, only bounces. A crowd gets a gentle
+    // current, so the machine keeps finding balls and the video stays short.
+    this.lag = clamp(Math.log(target / total) - 0.25, 0, 1.4);
+    this.help = Math.max(this.lag * ramp(total, 6, 26), 0.9 * ramp(this.fill, 0.12, 0.4));
+    if (this.frame === 8) this.kickOff();
     this.machine.update(this, DT * this.rate);
     this.moveColliders();
     this.steer();
@@ -195,12 +218,27 @@ export class Sim {
     if (this.halt && !this.batches.length && this.machine.parked) { this.phase = 'full'; this.tFull = this.t; this.sound('jam', 0.8); }
   }
 
+  // The first ball rests for a moment, then shoots off.
+  kickOff() {
+    const p = this.machine.aimAt(this, 0) || [CX, CY], dx = p[0] - this.x[0], dy = p[1] - this.y[0];
+    const rng = makeRng(this.recipe.seed + 7919 * this.recipe.kick);
+    const a = (Math.hypot(dx, dy) < 60 ? rng.range(0, TAU) : Math.atan2(dy, dx)) + rng.sign() * rng.range(0.1, 0.6);
+    this.vx[0] = Math.cos(a) * SPEED; this.vy[0] = Math.sin(a) * SPEED; this.sound('bounce', 0.4, 0.8);
+  }
+
   steer() {
-    const { n, x, y, vx, vy } = this;
+    const { n, x, y, vx, vy } = this, cruise = lerp(SPEED, 230, Math.sqrt(this.fill)), moving = this.frame >= 8;
+    for (let i = 0; i < n && moving; i++) {
+      // Speed never fades: slow balls pick up again, fast ones settle.
+      const sp = Math.hypot(vx[i], vy[i]);
+      if (sp < 30) { const a = this.rng.range(0, TAU); vx[i] = Math.cos(a) * 60; vy[i] = Math.sin(a) * 60; }
+      else { const k = 1 + (cruise / sp - 1) * (sp < cruise ? 0.12 : 0.035); vx[i] *= k; vy[i] *= k; }
+    }
+    if (this.help <= 0) return;
     for (let i = 0; i < n; i++) {
       const w = this.machine.want(this, x[i], y[i], i);
       if (!w) continue;
-      const k = Math.min(1, w[2] * DT);
+      const k = Math.min(1, w[2] * DT * this.help);
       vx[i] += (w[0] - vx[i]) * k; vy[i] += (w[1] - vy[i]) * k;
     }
   }
@@ -218,7 +256,7 @@ export class Sim {
       if (!this.marks.has('h' + b)) { this.marks.add('h' + b); this.sound('heart', 0.6 + 0.4 * u, 1 + 0.25 * u); this.pulse = 0.8; }
       for (const c of [0.2, 0.45, 0.68, 0.84, 0.94]) if (u > c && !this.marks.has('c' + c)) {
         this.marks.add('c' + c); this.sound('crack', 0.6 + 0.4 * u, 1.25 - 0.3 * u, this.rng.range(-0.5, 0.5)); this.shake += 10;
-        const a = this.rng.range(0, TAU); this.burst(CX + Math.cos(a) * R, CY + Math.sin(a) * R, 14, 520, { color: -1 });
+        const a = this.rng.range(0, TAU), q = this.shape.rim(a); this.burst(CX + Math.cos(a) * q, CY + Math.sin(a) * q, 14, 520, { color: -1 });
       }
     }
     const j = u > 0 ? 45 + 170 * u : 150;
@@ -244,7 +282,8 @@ export class Sim {
 
   physics(dt, bounds) {
     const { n, x, y, vx, vy, rad, size, age, next, dead } = this;
-    const drag = Math.exp(-(bounds === 'screen' ? 1.4 : 0.35 + 2.2 * this.fill) * dt);
+    const drag = Math.exp(-(bounds === 'screen' ? 1.4 : 2.5 * ramp(this.fill, 0.15, 0.9)) * dt);
+    this.spring = lerp(1, 0.4, ramp(this.fill, 0.08, 0.5)); // 1 = perfect bounce
     let rmax = 1;
     for (let i = 0; i < n; i++) {
       vx[i] *= drag; vy[i] *= drag;
@@ -276,13 +315,19 @@ export class Sim {
       }
       if (bounds === 'ring') {
         for (const c of this.cols) this.collide(c);
-        const e = n < 8 ? 0.9 : 0.6;
-        for (let i = 0; i < n; i++) {
+        const e = this.spring, { walls } = this.shape;
+        if (walls) for (const w of walls) for (let i = 0; i < n; i++) {
+          const over = (x[i] - CX) * w.nx + (y[i] - CY) * w.ny - w.d + rad[i]; if (over <= 0) continue;
+          x[i] -= over * w.nx; y[i] -= over * w.ny;
+          const vn = vx[i] * w.nx + vy[i] * w.ny;
+          if (vn > 0) { vx[i] -= (1 + e) * vn * w.nx; vy[i] -= (1 + e) * vn * w.ny; this.wallHit(i, w.nx, w.ny, vn); }
+        }
+        else for (let i = 0; i < n; i++) {
           const dx = x[i] - CX, dy = y[i] - CY, lim = R - rad[i], d2 = dx * dx + dy * dy;
           if (d2 <= lim * lim) continue;
           const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, vn = vx[i] * nx + vy[i] * ny;
           x[i] = CX + nx * lim; y[i] = CY + ny * lim;
-          if (vn > 0) { vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny; if (vn > 200) this.tick(vn, nx); }
+          if (vn > 0) { vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny; this.wallHit(i, nx, ny, vn); }
         }
       } else {
         for (let i = 0; i < n; i++) {
@@ -291,6 +336,22 @@ export class Sim {
         }
       }
     }
+  }
+
+  // Off the wall: a small flash where it hit, and an angle that is only a touch
+  // luckier than real life, so balls find the machine without ever curving.
+  wallHit(i, nx, ny, vn) {
+    if (this.phase !== 'play') return;
+    const { x, y, vx, vy, n } = this;
+    if (vn > 140) {
+      this.tick(vn, nx);
+      if (this.total < 30) this.shock(x[i] + nx * this.rad[i], y[i] + ny * this.rad[i], { size: 40, width: 7, life: 0.24, color: this.color[i] });
+    }
+    if (this.fill > 0.3 || (n > 3 && this.rng.f() < 0.35 - 0.3 * this.lag)) return;
+    const p = this.machine.aimAt(this, i); if (!p) return;
+    const now = Math.atan2(vy[i], vx[i]); let d = Math.atan2(p[1] - y[i], p[0] - x[i]) - now; d = ((d + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    const lim = (n < 2 ? 0.9 : n < 4 ? 0.5 : 0.3) + 0.35 * this.lag, a = now + clamp(d, -lim, lim), sp = Math.hypot(vx[i], vy[i]);
+    if (Math.cos(a) * nx + Math.sin(a) * ny < -0.12) { vx[i] = Math.cos(a) * sp; vy[i] = Math.sin(a) * sp; }
   }
 
   tick(v, pan) {
@@ -306,7 +367,7 @@ export class Sim {
     x[i] -= nx * push; y[i] -= ny * push; x[j] += nx * push; y[j] += ny * push;
     const vn = (vx[j] - vx[i]) * nx + (vy[j] - vy[i]) * ny;
     if (vn < 0) {
-      const k = -vn * 0.7;
+      const k = -vn * (0.5 + 0.5 * this.spring);
       vx[i] -= nx * k; vy[i] -= ny * k; vx[j] += nx * k; vy[j] += ny * k;
       if (vn < -260) this.tick(-vn * 0.7, (x[i] - CX) / R);
     }
@@ -324,7 +385,7 @@ export class Sim {
       const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = Math.min(m - d, 14);
       x[i] += nx * push; y[i] += ny * push;
       const vn = (vx[i] - lerp(c.vax, c.vbx, u)) * nx + (vy[i] - lerp(c.vay, c.vby, u)) * ny;
-      if (vn < 0) { vx[i] -= 1.35 * vn * nx; vy[i] -= 1.35 * vn * ny; if (vn < -240) this.tick(-vn, (x[i] - CX) / R); }
+      if (vn < 0) { vx[i] -= (1 + this.spring) * vn * nx; vy[i] -= (1 + this.spring) * vn * ny; if (vn < -240) this.tick(-vn, (x[i] - CX) / R); }
     }
   }
 
@@ -345,8 +406,8 @@ export class Sim {
     this.shock(CX, CY, { size: 1500, life: 0.9, width: 60, color: -1 });
     this.shock(CX, CY, { size: 1000, life: 1.1, width: 34, color: this.tint });
     for (let k = 0; k < 34; k++) {
-      const a = (k / 34) * TAU, v = rng.range(500, 1700);
-      this.shards.push({ x: CX + Math.cos(a) * R, y: CY + Math.sin(a) * R, a, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: 0, vr: rng.range(-9, 9), age: 0, len: (TAU / 34) * rng.range(0.6, 0.95), g: 700 });
+      const a = (k / 34) * TAU, v = rng.range(500, 1700), half = (TAU / 34) * rng.range(0.3, 0.47), at = (q) => [Math.cos(q) * this.shape.rim(q), Math.sin(q) * this.shape.rim(q)], [mx, my] = at(a);
+      this.shards.push({ x: CX + mx, y: CY + my, pts: [at(a - half), [mx, my], at(a + half)].map(([px, py]) => [px - mx, py - my]), vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: 0, vr: rng.range(-9, 9), age: 0, g: 700 });
     }
     // The machine itself comes apart.
     for (const p of this.machine.parts()) {

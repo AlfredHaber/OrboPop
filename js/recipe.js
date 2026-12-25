@@ -12,13 +12,16 @@ const BACKDROPS = [['#0b0a16', '#000000'], ['#0a0f1c', '#000001'], ['#150a16', '
 const STYLES = ['steel', 'forge', 'neon', 'gold', 'glass'];
 const ENDINGS = ['blast', 'flood', 'blackhole', 'chain'];
 
+// walls: the arenas each machine works in.
 const MACHINES = {
-  bloom:    { label: 'Bloom', captions: ['The steel flower eats every ball 🌸', 'It opens. It closes. It doubles.'] },
-  relay:    { label: 'Relay', captions: ['They keep passing the balls 😳', 'Every claw doubles what it catches'] },
-  scissors: { label: 'Scissors', captions: ['Every slice doubles the balls ✂️', 'Two blades, way too many balls'] },
-  mill:     { label: 'Gears', captions: ['One ball in, two balls out ⚙️', 'The gears never stop doubling'] },
-  rams:     { label: 'Press', captions: ['Hydraulic press vs bouncy balls', 'Crushed from every side'] },
-  crane:    { label: 'Crane', captions: ['It always hunts the biggest crowd 🎯', 'This claw machine never loses'] },
+  rams:     { label: 'Press', walls: ['square', 'square', 'circle'], captions: ['Hydraulic press vs bouncy balls', 'Crushed from every side'] },
+  bloom:    { label: 'Bloom', walls: ['hex', 'circle'], captions: ['The steel flower eats every ball 🌸', 'It opens. It closes. It doubles.'] },
+  jaws:     { label: 'Jaws', walls: ['square', 'hex', 'circle'], captions: ['These jaws never miss twice 🦈', 'It turns. It bites. It doubles.'] },
+  mill:     { label: 'Gears', walls: ['circle', 'square'], captions: ['One ball in, two balls out ⚙️', 'The gears never stop doubling'] },
+  relay:    { label: 'Claws', walls: ['square', 'square', 'circle'], captions: ['They keep passing the balls 😳', 'Every claw doubles what it catches'] },
+  scissors: { label: 'Scissors', walls: ['circle', 'hex'], captions: ['Every slice doubles the balls ✂️', 'Two blades, way too many balls'] },
+  crane:    { label: 'Crane', walls: ['square', 'square', 'hex'], captions: ['It hunts the balls one by one 🎯', 'This claw machine never loses'] },
+  carousel: { label: 'Carousel', walls: ['hex', 'circle'], captions: ['Three claws. One snap. Every time 🎠', 'Watch all three claws at once'] },
 };
 export const MACHINE_IDS = Object.keys(MACHINES);
 
@@ -28,6 +31,7 @@ export function makeRecipe(seedText, machineId) {
   const recipe = {
     seed, seedText, machine, label: info.label,
     colors: rng.pick(COLOR_SETS), backdrop: rng.pick(BACKDROPS), style: rng.pick(STYLES), ending: rng.pick(ENDINGS),
+    shape: rng.pick(info.walls),
     ballSize: rng.range(12.6, 14.4), fillTime: rng.range(16, 18.5), firstColor: rng.int(0, 11), accent: rng.int(0, 11),
   };
   if (machine === 'relay') recipe.fillTime -= 2; // claws catch smaller handfuls
@@ -38,6 +42,6 @@ export function makeRecipe(seedText, machineId) {
 // Two different machines a day, going through all of them before any repeat.
 export function dailyRecipe(dateKey, slot, shuffle = 0) {
   const [y, m, d] = dateKey.split('-').map(Number), day = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
-  // Shuffling moves by two, so videos 1 and 2 never show the same machine.
-  return makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 2) % MACHINE_IDS.length]);
+  // Shuffling moves by three, which visits all eight machines.
+  return makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length]);
 }

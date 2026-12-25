@@ -1,5 +1,6 @@
 import { TAU, clamp, lerp, smooth, ramp, light, dark, fade, mix, makeCanvas, makeRng } from './util.js';
 import { W, H, CX, CY, R } from './sim.js';
+import { makeShape } from './shape.js';
 import { CONFIG } from '../config.js';
 
 const FONT = '"SF Pro Rounded", ui-rounded, "Segoe UI Variable Display", Roboto, system-ui, sans-serif';
@@ -25,9 +26,9 @@ export class Scene {
     this.grain = this.makeGrain();
     this.mips = [4, 8, 16].map((d) => makeCanvas(canvas.width / d, canvas.height / d));
     this.gearCache = new Map();
-    const rng = makeRng(recipe.seed ^ 77);
+    const rng = makeRng(recipe.seed ^ 77); this.shape = makeShape(recipe.shape, R);
     this.cracks = Array.from({ length: 15 }, (_, i) => {
-      let a = (i / 15) * TAU + rng.range(-0.15, 0.15), d = R + 2; const pts = [];
+      let a = (i / 15) * TAU + rng.range(-0.15, 0.15), d = this.shape.rim(a) + 2; const pts = [];
       for (let k = 0; k < 7; k++) { pts.push([Math.cos(a) * d, Math.sin(a) * d]); d += rng.range(12, 34) * (i % 3 ? 1 : -1); a += rng.range(-0.06, 0.06); }
       return pts;
     });
@@ -107,13 +108,24 @@ export class Scene {
     c.globalCompositeOperation = 'lighter'; c.globalAlpha = Math.min(0.7, a); c.fillStyle = g; c.fillRect(0, 0, W, H);
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     // The inside of the circle stays dark, so the balls stand out.
-    c.globalAlpha = 0.9 * S.ring; c.beginPath(); c.arc(CX, CY, R, 0, TAU); c.fillStyle = '#030306'; c.fill(); c.globalAlpha = 1;
+    c.globalAlpha = 0.9 * S.ring; this.trace(1, 0); c.fillStyle = '#030306'; c.fill(); c.globalAlpha = 1;
+  }
+
+  // The outline of the arena, or part of it while it is being drawn.
+  // The whole outline uses the real shape: clipping balls to many points is slow.
+  trace(part, grow) {
+    const { c, shape } = this, whole = part >= 1, corners = whole && shape.corners(grow);
+    c.beginPath();
+    if (whole && !corners) { c.arc(CX, CY, R + grow, 0, TAU); return; }
+    if (shape.kind === 'square' && whole) { const [x, y] = corners[0]; c.rect(CX - x, CY - y, 2 * x, 2 * y); return; }
+    for (const [x, y] of corners || shape.outline(part, grow)) c.lineTo(CX + x, CY + y);
+    if (whole) c.closePath();
   }
 
   balls(S) {
     const { c } = this, { x, y, vx, vy, color, dead, size, age, z, n } = S, loose = S.phase === 'after' && S.tau < S.tEnd;
     c.save();
-    if (!loose) { c.beginPath(); c.arc(CX, CY, R + 1, 0, TAU); c.clip(); }
+    if (!loose) { this.trace(1, 1); c.clip(); }
     // Fast balls leave streaks of their own colour.
     c.lineCap = 'round';
     for (let k = 0; k < this.colors.length; k++) {
@@ -271,10 +283,10 @@ export class Scene {
   // ---- ring, light and explosions ------------------------------------------------------
 
   ring(S) {
-    const { c } = this, t = S.tension, sweep = Math.PI * S.ring, top = -Math.PI / 2, tint = this.col(S.tint);
+    const { c } = this, t = S.tension, tint = this.col(S.tint);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
-    const arc = (w, style) => { c.beginPath(); c.arc(CX, CY, R + 3, top - sweep, top + sweep); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
-    c.lineCap = 'butt'; c.globalCompositeOperation = 'lighter';
+    const arc = (w, style) => { this.trace(S.ring, 3); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
+    c.lineCap = 'butt'; c.lineJoin = 'miter'; c.globalCompositeOperation = 'lighter';
     arc(30, fade(t > 0 ? '#ff3a18' : tint, 0.08 + 0.3 * S.pulse + 0.34 * t));
     c.globalCompositeOperation = 'source-over'; arc(6 + 3 * S.pulse + 3 * t, col);
     if (t > 0.15) {
@@ -292,7 +304,7 @@ export class Scene {
     const { c } = this;
     for (const s of S.shards) {
       c.save(); c.globalAlpha = 1 - ramp(s.age, 0.9, 1.9); c.translate(s.x, s.y); c.rotate(s.rot);
-      c.beginPath(); c.arc(-Math.cos(s.a) * R, -Math.sin(s.a) * R, R, s.a - s.len / 2, s.a + s.len / 2);
+      c.beginPath(); for (const p of s.pts) c.lineTo(p[0], p[1]); c.lineJoin = 'round';
       c.lineWidth = 15; c.lineCap = 'round'; c.strokeStyle = fade('#ff4a1e', 0.6); c.stroke(); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.restore();
     }
   }
@@ -344,7 +356,13 @@ export class Scene {
       chars.forEach((ch, i) => { const a = (at + w[i] / 2) / r; at += w[i]; c.save(); c.rotate(bottom ? -a : a); c.translate(0, bottom ? r : -r); c.fillText(ch, 0, 0); c.restore(); });
       c.restore();
     };
-    arc(R + 44, 36, CONFIG.watermarkOpacity, true, 4);
+    if (this.shape.kind === 'circle') arc(R + 44, 36, CONFIG.watermarkOpacity, true, 4);
+    else {
+      c.font = `700 36px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.globalAlpha = CONFIG.watermarkOpacity; c.fillStyle = '#fff';
+      if ('letterSpacing' in c) c.letterSpacing = '4px';
+      c.fillText(name, CX, CY + this.shape.rim(Math.PI / 2) + 44); c.globalAlpha = 1;
+      if ('letterSpacing' in c) c.letterSpacing = '0px';
+    }
     arc(R * 0.72, 58, CONFIG.watermarkOpacity * 0.12, false, 14);
   }
 
