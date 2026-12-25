@@ -8,6 +8,7 @@ export const FPS = 60;
 const DT = 1 / FPS, SUBSTEPS = 2;
 
 const SPEED = 620;       // balls fly straight at this speed, like billiards
+const SLOWEST = 200;     // with a chosen bounce below 100%, balls never get slower than this
 const LAST_CATCH = 20.8; // seconds; keeps every video under 30
 const SETTLE = 0.9;    // time for the last gaps to close once it is full
 const TENSION = 2.0;   // shaking and cracking before the explosion
@@ -36,7 +37,7 @@ export class Sim {
     this.frame = 0; this.t = 0; this.done = false;
     this.phase = 'play';
 
-    const cap = 2400, f = () => new Float32Array(cap);
+    const cap = 3000, f = () => new Float32Array(cap);
     this.cap = cap;
     this.x = f(); this.y = f(); this.vx = f(); this.vy = f();
     this.size = f(); this.age = f(); this.ang = f(); this.rad = f();
@@ -227,7 +228,9 @@ export class Sim {
   }
 
   steer() {
-    const { n, x, y, vx, vy } = this, cruise = lerp(SPEED, 230, Math.sqrt(this.fill)), moving = this.frame >= 8;
+    const { bounce } = this.recipe;
+    if (bounce !== null && bounce >= 1) return; // never loses speed, so nothing pulls the balls either
+    const { n, x, y, vx, vy } = this, cruise = lerp(SPEED, 230, Math.sqrt(this.fill)), moving = this.frame >= 8 && bounce === null;
     for (let i = 0; i < n && moving; i++) {
       // Speed never fades: slow balls pick up again, fast ones settle.
       const sp = Math.hypot(vx[i], vy[i]);
@@ -282,8 +285,10 @@ export class Sim {
 
   physics(dt, bounds) {
     const { n, x, y, vx, vy, rad, size, age, next, dead } = this;
-    const drag = Math.exp(-(bounds === 'screen' ? 1.4 : 2.5 * ramp(this.fill, 0.15, 0.9)) * dt);
-    this.spring = lerp(1, 0.4, ramp(this.fill, 0.08, 0.5)); // 1 = perfect bounce
+    const chosen = bounds === 'ring' && this.phase === 'play' && this.recipe.bounce !== null;
+    this.lucky = chosen && this.help > 0;
+    const drag = chosen ? 1 : Math.exp(-(bounds === 'screen' ? 1.4 : 2.5 * ramp(this.fill, 0.15, 0.9)) * dt);
+    this.spring = chosen ? 1 : lerp(1, 0.4, ramp(this.fill, 0.08, 0.5)); // 1 = perfect bounce
     let rmax = 1;
     for (let i = 0; i < n; i++) {
       vx[i] *= drag; vy[i] *= drag;
@@ -336,17 +341,42 @@ export class Sim {
         }
       }
     }
+    if (chosen && this.frame >= 8) this.keepSpeed();
+  }
+
+  // With a chosen bounce only the walls take speed away. At 100% every ball
+  // always moves at exactly the same speed.
+  keepSpeed() {
+    const { n, vx, vy } = this;
+    // Almost full, the squeezing itself moves the balls. Less push then keeps
+    // the movement you see just as fast as before.
+    const most = SPEED * lerp(1, 0.4, ramp(this.fill, 0.6, 0.95)), least = this.recipe.bounce >= 1 ? most : Math.min(most, SLOWEST);
+    for (let i = 0; i < n; i++) {
+      const sp = Math.hypot(vx[i], vy[i]);
+      if (sp < 1) { const a = this.rng.range(0, TAU); vx[i] = Math.cos(a) * least; vy[i] = Math.sin(a) * least; continue; }
+      const k = clamp(sp, least, most) / sp; vx[i] *= k; vy[i] *= k;
+    }
+  }
+
+  // In a crowd each hit turns a ball a little towards the machine, so the arena
+  // still fills in time without anything pulling on balls in flight.
+  luck(i) {
+    const { x, y, vx, vy } = this, w = this.machine.want(this, x[i], y[i], i); if (!w || (!w[0] && !w[1])) return;
+    const now = Math.atan2(vy[i], vx[i]), lim = (this.machine.luck || 0.3) * this.help; let d = Math.atan2(w[1], w[0]) - now; d = ((d + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    const a = now + clamp(d, -lim, lim), sp = Math.hypot(vx[i], vy[i]); vx[i] = Math.cos(a) * sp; vy[i] = Math.sin(a) * sp;
   }
 
   // Off the wall: a small flash where it hit, and an angle that is only a touch
   // luckier than real life, so balls find the machine without ever curving.
   wallHit(i, nx, ny, vn) {
     if (this.phase !== 'play') return;
-    const { x, y, vx, vy, n } = this;
+    const { x, y, vx, vy, n } = this, { bounce } = this.recipe;
+    if (bounce !== null) { vx[i] *= bounce; vy[i] *= bounce; }
     if (vn > 140) {
       this.tick(vn, nx);
       if (this.total < 30) this.shock(x[i] + nx * this.rad[i], y[i] + ny * this.rad[i], { size: 40, width: 7, life: 0.24, color: this.color[i] });
     }
+    if (this.lucky) this.luck(i);
     if (this.fill > 0.3 || (n > 3 && this.rng.f() < 0.35 - 0.3 * this.lag)) return;
     const p = this.machine.aimAt(this, i); if (!p) return;
     const now = Math.atan2(vy[i], vx[i]); let d = Math.atan2(p[1] - y[i], p[0] - x[i]) - now; d = ((d + Math.PI) % TAU + TAU) % TAU - Math.PI;
@@ -370,6 +400,7 @@ export class Sim {
       const k = -vn * (0.5 + 0.5 * this.spring);
       vx[i] -= nx * k; vy[i] -= ny * k; vx[j] += nx * k; vy[j] += ny * k;
       if (vn < -260) this.tick(-vn * 0.7, (x[i] - CX) / R);
+      if (this.lucky) { this.luck(i); this.luck(j); }
     }
   }
 

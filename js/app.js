@@ -1,9 +1,10 @@
 import { CONFIG } from '../config.js';
-import { dailyRecipe } from './recipe.js';
+import { dailyRecipe, OPTIONS } from './recipe.js';
 import { Sim, FPS } from './sim.js';
 import { Scene } from './scene.js';
 import { makeMixer, RATE, LEVEL } from './sound.js';
 import { renderVideo, whyCannotSave } from './export.js';
+import { clamp } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, '0');
@@ -19,6 +20,23 @@ function loadDay() {
   try { saved = JSON.parse(localStorage.getItem('day')); } catch { /* start fresh */ }
   day = saved?.key === key ? saved : { key, shuffle: [0, 0], saved: [false, false] };
 }
+// What was chosen by hand, for each of the two videos. Stays until it is reset.
+let picks = [{}, {}], open = 'machine';
+function loadPicks() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('picks')); } catch { /* start fresh */ }
+  picks = [0, 1].map((i) => {
+    const out = {};
+    for (const o of OPTIONS) {
+      const v = saved?.[i]?.[o.key];
+      if (o.range ? v >= o.range[0] && v <= o.range[1] : o.choices.some(([id]) => id === v)) out[o.key] = v;
+    }
+    return out;
+  });
+}
+function keepPicks() { try { localStorage.setItem('picks', JSON.stringify(picks)); } catch { /* private mode */ } }
+const recipeOf = (i) => dailyRecipe(day.key, i, day.shuffle[i], picks[i]);
+
 function keepDay() { try { localStorage.setItem('day', JSON.stringify(day)); } catch { /* private mode */ } }
 
 // ---- preview --------------------------------------------------------------------
@@ -28,7 +46,7 @@ let slot = 0, recipe, sim, scene, playing = true, busy = false, last = 0, debt =
 let audioCtx = null, mixer = null, soundOn = false;
 
 function show() {
-  recipe = dailyRecipe(day.key, slot, day.shuffle[slot]);
+  recipe = recipeOf(slot);
   const width = canvas.clientWidth * Math.min(2, devicePixelRatio || 1);
   sim = new Sim(recipe);
   scene = new Scene(recipe, canvas, Math.min(0.7, Math.max(0.36, width / 1080)));
@@ -37,28 +55,86 @@ function show() {
   root.setProperty('--accent', recipe.colors[recipe.accent]); root.setProperty('--mid', recipe.backdrop[0]); root.setProperty('--bg', recipe.backdrop[1]);
   document.querySelector('meta[name=theme-color]').content = recipe.backdrop[1];
   for (const i of [0, 1]) {
-    const tab = $('tab' + i), r = dailyRecipe(day.key, i, day.shuffle[i]);
+    const tab = $('tab' + i), r = recipeOf(i);
     tab.setAttribute('aria-selected', String(i === slot));
     tab.querySelector('small').textContent = day.saved[i] ? 'Saved ✓' : r.label;
   }
+  drawOptions();
   setPlaying(true);
 }
 
-function setPlaying(on) { playing = on; $('paused').hidden = on; if (!on) hush(); }
+// While paused nothing is calculated or drawn, so the phone can rest.
+let loop = 0, rest = 0;
+function setPlaying(on) {
+  playing = on; $('paused').hidden = on;
+  $('pause').classList.toggle('stopped', !on); $('pause').querySelector('span').textContent = on ? 'Pause' : 'Play';
+  clearTimeout(rest);
+  if (on) { if (soundOn) audioCtx?.resume(); hush(); wake(); }
+  else { hush(); rest = setTimeout(() => audioCtx?.suspend(), 3500); }
+}
+function wake() { if (!loop && playing && !busy && !document.hidden) { last = performance.now(); loop = requestAnimationFrame(tick); } }
 
 function tick(now) {
-  requestAnimationFrame(tick);
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (!playing || busy || !sim) return;
+  loop = 0;
+  if (!playing || busy || document.hidden) return;
+  loop = requestAnimationFrame(tick);
+  const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
   debt += dt * FPS;
   let steps = Math.min(3, Math.floor(debt)); debt = steps === 3 ? 0 : debt - steps;
   if (!steps) return;
   while (steps--) {
     sim.step();
-    if (sim.done) sim = new Sim(recipe);
+    // Plays once, then waits instead of repeating all day.
+    if (sim.done) { sim = new Sim(recipe); scene.draw(sim); setPlaying(false); return; }
     if (soundOn && mixer) for (const e of sim.events) mixer.play(e, audioCtx.currentTime + 0.02);
   }
   scene.draw(sim);
+}
+
+// ---- choosing ---------------------------------------------------------------------
+
+const nameOf = (o, r) => (o.range ? (r[o.key] === null ? 'Auto' : `${Math.round(r[o.key] * 100)}%`)
+  : o.choices.find(([id]) => id === r[o.key === 'colors' ? 'colorName' : o.key])[1]);
+const pressed = (b, on) => b.setAttribute('aria-pressed', String(on));
+
+function choose(key, value) {
+  if (value === undefined) delete picks[slot][key]; else picks[slot][key] = value;
+  day.saved[slot] = false; keepPicks(); keepDay(); show();
+}
+
+for (const o of OPTIONS) {
+  const b = document.createElement('button'); b.dataset.key = o.key; b.append(document.createElement('small'), document.createElement('span'));
+  b.firstChild.textContent = o.label; b.onclick = () => { open = o.key; drawOptions(true); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
+  $('groups').append(b);
+}
+
+let drawn = '';
+function drawOptions() {
+  const mine = picks[slot], o = OPTIONS.find((q) => q.key === open);
+  for (const b of $('groups').children) {
+    pressed(b, b.dataset.key === open); b.classList.toggle('mine', b.dataset.key in mine);
+    b.lastChild.textContent = nameOf(OPTIONS.find((q) => q.key === b.dataset.key), recipe);
+  }
+  $('reset').hidden = !Object.keys(mine).length;
+  const box = $('choices');
+  if (drawn !== open) {
+    drawn = open; box.textContent = ''; box.scrollLeft = 0;
+    const add = (value, text) => { const b = document.createElement('button'); b.textContent = text; b.dataset.value = value ?? ''; b.onclick = () => choose(o.key, value); box.append(b); };
+    add(undefined, 'Auto');
+    if (o.range) {
+      const s = document.createElement('input'), out = document.createElement('output');
+      s.type = 'range'; [s.min, s.max, s.step] = o.range; s.setAttribute('aria-label', 'Speed the balls keep when they hit a wall');
+      s.oninput = () => sayBounce(+s.value); s.onchange = () => choose(o.key, +s.value);
+      box.append(s, out);
+    } else for (const [id, text] of o.choices) add(id, text);
+  }
+  for (const b of box.querySelectorAll('button')) pressed(b, b.dataset.value === String(mine[open] ?? ''));
+  if (o.range) { box.querySelector('input').value = mine[open] ?? 100; sayBounce(mine[open]); }
+}
+function sayBounce(v) {
+  const out = $('choices').querySelector('output'), note = document.createElement('small');
+  out.textContent = v ? `${v}%` : 'Auto'; pressed($('choices').querySelector('button'), !v);
+  note.textContent = !v ? 'Slows as it fills' : v === 100 ? 'Never slows' : `Loses ${100 - v}% a hit`; out.append(note);
 }
 
 // Cut off long sounds (like the boom) when the video changes.
@@ -133,10 +209,11 @@ async function save() {
 
 $('save').onclick = save;
 $('sound').onclick = toggleSound;
-$('play').onclick = () => setPlaying(!playing);
+$('play').onclick = $('pause').onclick = () => setPlaying(!playing);
+$('reset').onclick = () => { picks[slot] = {}; day.saved[slot] = false; keepPicks(); keepDay(); show(); };
 $('shuffle').onclick = () => {
-  const machine = (i) => dailyRecipe(day.key, i, day.shuffle[i]).machine;
-  do day.shuffle[slot]++; while (machine(slot) === machine(1 - slot)); // two different videos
+  // Two different videos, unless this machine was chosen by hand.
+  do day.shuffle[slot]++; while (!picks[slot].machine && recipeOf(slot).machine === recipeOf(1 - slot).machine);
   day.saved[slot] = false; keepDay(); show();
 };
 for (const i of [0, 1]) $('tab' + i).onclick = () => { slot = i; show(); };
@@ -154,16 +231,15 @@ $('sheet').addEventListener('cancel', (e) => { if (busy) { e.preventDefault(); s
 // A new day brings two new videos, even if the app was left open overnight.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hush(); audioCtx?.suspend(); return; }
-  last = performance.now(); if (soundOn) audioCtx?.resume();
-  if (!busy && day.key !== todayKey()) start();
+  if (soundOn && playing) audioCtx?.resume();
+  if (!busy && day.key !== todayKey()) start(); else wake();
 });
 
 function start() {
-  loadDay();
+  loadDay(); loadPicks();
   $('date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   show();
 }
 document.title = $('brand').textContent = CONFIG.watermark || 'Ball videos';
 start();
-requestAnimationFrame((t) => { last = t; tick(t); });
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});

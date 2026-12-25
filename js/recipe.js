@@ -25,23 +25,45 @@ const MACHINES = {
 };
 export const MACHINE_IDS = Object.keys(MACHINES);
 
-export function makeRecipe(seedText, machineId) {
+// Everything that can be chosen by hand. Whatever is not chosen stays automatic.
+export const OPTIONS = [
+  { key: 'machine', label: 'Machine', choices: MACHINE_IDS.map((id) => [id, MACHINES[id].label]) },
+  { key: 'shape', label: 'Walls', choices: [['square', 'Box'], ['hex', 'Hexagon'], ['circle', 'Circle']] },
+  { key: 'bounce', label: 'Bounce', range: [50, 100, 5] },
+  { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
+  { key: 'style', label: 'Metal', choices: [['steel', 'Steel'], ['forge', 'Hot iron'], ['neon', 'Neon'], ['gold', 'Gold'], ['glass', 'Glass']] },
+  { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
+  { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain']] },
+];
+const BALLS = { small: 11.6, medium: 13.5, big: 17 };
+const COLOR_NAMES = ['bright', 'soft', 'deep'];
+
+export function makeRecipe(seedText, machineId, picks = {}) {
   const seed = hashSeed(seedText), rng = makeRng(seed);
-  const machine = machineId || rng.pick(MACHINE_IDS), info = MACHINES[machine];
+  const machine = picks.machine || machineId || rng.pick(MACHINE_IDS), info = MACHINES[machine];
   const recipe = {
     seed, seedText, machine, label: info.label,
     colors: rng.pick(COLOR_SETS), backdrop: rng.pick(BACKDROPS), style: rng.pick(STYLES), ending: rng.pick(ENDINGS),
     shape: rng.pick(info.walls),
     ballSize: rng.range(12.6, 14.4), fillTime: rng.range(16, 18.5), firstColor: rng.int(0, 11), accent: rng.int(0, 11),
   };
+  recipe.colorName = COLOR_NAMES[COLOR_SETS.indexOf(recipe.colors)];
+  recipe.balls = recipe.ballSize < 13.2 ? 'small' : 'medium';
+  recipe.bounce = null; // null = automatic, 1 = never loses speed, 0.8 = loses 20% at every wall
+  if (picks.shape) recipe.shape = picks.shape;
+  if (picks.style) recipe.style = picks.style;
+  if (picks.ending) recipe.ending = picks.ending;
+  if (picks.colors) { recipe.colorName = picks.colors; recipe.colors = COLOR_SETS[COLOR_NAMES.indexOf(picks.colors)]; }
+  if (picks.balls) { recipe.balls = picks.balls; recipe.ballSize = BALLS[picks.balls]; }
+  if (picks.bounce) recipe.bounce = picks.bounce / 100;
   if (machine === 'relay') recipe.fillTime -= 2; // claws catch smaller handfuls
   recipe.caption = `${rng.pick(info.captions)} Wait until it's completely full 💥`;
   return recipe;
 }
 
 // Two different machines a day, going through all of them before any repeat.
-export function dailyRecipe(dateKey, slot, shuffle = 0) {
+export function dailyRecipe(dateKey, slot, shuffle = 0, picks = {}) {
   const [y, m, d] = dateKey.split('-').map(Number), day = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
   // Shuffling moves by three, which visits all eight machines.
-  return makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length]);
+  return makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length], picks);
 }

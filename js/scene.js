@@ -123,12 +123,13 @@ export class Scene {
   }
 
   balls(S) {
+    const streaks = S.recipe.bounce === null || S.phase !== 'play' || S.fill < 0.12; // a fast crowd would only smear
     const { c } = this, { x, y, vx, vy, color, dead, size, age, z, n } = S, loose = S.phase === 'after' && S.tau < S.tEnd;
     c.save();
     if (!loose) { this.trace(1, 1); c.clip(); }
     // Fast balls leave streaks of their own colour.
     c.lineCap = 'round';
-    for (let k = 0; k < this.colors.length; k++) {
+    for (let k = 0; streaks && k < this.colors.length; k++) {
       let any = false; c.beginPath();
       for (let i = 0; i < n; i++) {
         if (dead[i] || color[i] !== k || z[i] > 0 || vx[i] * vx[i] + vy[i] * vy[i] < 250000) continue;

@@ -123,7 +123,7 @@ class Bloom extends Machine {
 class Relay extends Machine {
   constructor(recipe, S) {
     super(recipe);
-    this.count = S.shape.kind === 'circle' ? 3 + (recipe.seed % 2) : 4; this.rim = S.shape.rim; this.start = [CX, CY]; this.active = 0; this.rho = S.shape.walls ? 172 : 138;
+    this.count = { circle: 3 + (recipe.seed % 2), hex: 3, square: 4 }[S.shape.kind]; this.rim = S.shape.rim; this.start = [CX, CY]; this.active = 0; this.rho = S.shape.walls ? 172 : 138;
     const base = this.count === 4 ? Math.PI / 4 : -Math.PI / 2;
     for (let i = 0; i < this.count; i++) {
       const a = base + (i * TAU) / this.count, d = this.rim(a) - this.rho - 4, cx = CX + Math.cos(a) * d, cy = CY + Math.sin(a) * d;
@@ -226,7 +226,7 @@ class Scissors extends Machine {
 class Mill extends Machine {
   constructor(recipe, S) {
     super(recipe); this.r = 142; this.gap = 171; this.spin = 0; this.nip = []; this.hot = 0; this.start = [CX, CY - 330];
-    this.tilt = S.rng.range(-0.35, 0.35); this.count = 0; this.dir = 1;
+    this.tilt = S.rng.range(-0.35, 0.35); this.count = 0; this.dir = 1; this.luck = 1.6;
   }
   get heat() { return this.hot; }
   get parked() { return !this.nip.length; }

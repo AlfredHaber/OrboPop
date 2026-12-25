@@ -1,5 +1,5 @@
 // Lets the app open without internet. Always tries the newest version first.
-const CACHE = 'app-v3';
+const CACHE = 'app-v4';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   ...['app', 'recipe', 'util', 'sim', 'machines', 'shape', 'scene', 'sound', 'mp4', 'export'].map((f) => `js/${f}.js`)];
 

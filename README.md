@@ -8,6 +8,7 @@ and explodes.
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
 - 8 machines (press, flower, jaws, gears, claws, scissors, crane, carousel)
 - 3 arenas (box, hexagon, circle), 5 metal styles, 4 endings
+- Choose the machine, walls, bounce, ball size, metal, colours and ending, or leave them on Auto
 - The number caught is different every time, and it always comes out doubled
 - Every split gets a new colour
 - The end of each video joins its beginning, so it loops
@@ -57,7 +58,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | File | What it does |
 | --- | --- |
 | `config.js` | Watermark and hashtags |
-| `js/recipe.js` | Picks each day's machine, style, colours and ending |
+| `js/recipe.js` | Picks each day's machine, style, colours and ending, and lists what can be chosen |
 | `js/machines.js` | The 8 machines |
 | `js/shape.js` | The walls: box, hexagon, circle |
 | `js/sim.js` | Ball physics, timing, explosions |
