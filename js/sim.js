@@ -1,6 +1,7 @@
 import { clamp, lerp, smooth, ramp, easeIn, easeOut, backOut, makeRng, TAU } from './util.js';
 import { createMachine } from './machines.js';
 import { makeShape } from './shape.js';
+import { CREATURES, setLead } from './creatures.js';
 
 export const W = 1080, H = 1920;
 export const CX = 540, CY = 930, R = 472;
@@ -10,6 +11,7 @@ const DT = 1 / FPS, SUBSTEPS = 2;
 const SPEED = 620;       // balls fly straight at this speed, like billiards
 const SLOWEST = 200;     // with a chosen bounce below 100%, balls never get slower than this
 const LAST_CATCH = 20.8; // seconds; keeps every video under 30
+const LAST_CATCH_CREATURE = 19.2, LATEST = 20.2; // creatures need more time for their show; the second one is for slow fills
 const SETTLE = 0.9;    // time for the last gaps to close once it is full
 const TENSION = 2.0;   // shaking and cracking before the explosion
 const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
@@ -20,7 +22,7 @@ const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
 function bestKick(recipe) {
   let best = 0, score = -1e9;
   for (let kick = 0; kick < 8; kick++) {
-    const S = new Sim({ ...recipe, kick }); let first = 0;
+    const S = new Sim({ ...recipe, kick }, true); let first = 0;
     while (S.t < 4.5 && (first || S.t < 1.7 || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
     const s = Math.min(16, S.total) - (first ? Math.max(0, first - 1.6) * 12 : 100);
     if (s > score) { score = s; best = kick; }
@@ -30,7 +32,8 @@ function bestKick(recipe) {
 }
 
 export class Sim {
-  constructor(recipe) {
+  // bare: only the round itself, without a creature at the end.
+  constructor(recipe, bare = false) {
     recipe.kick ??= bestKick(recipe);
     this.recipe = recipe;
     this.rng = makeRng(recipe.seed ^ 0x9e3779b9);
@@ -57,6 +60,12 @@ export class Sim {
     this.newMachine();
     this.measure();
     this.reset();
+    this.lastCatch = LAST_CATCH; this.fillTime = recipe.fillTime; this.creature = this.guest = this.gate = null;
+    if (CREATURES[recipe.ending]) {
+      // These videos start with the ball already flying, exactly where the last one left it.
+      this.invite = !bare; this.lastCatch = LAST_CATCH_CREATURE; this.fillTime -= 1.6; if (!recipe.lead) setLead(recipe);
+      for (let i = 0; i < recipe.lead; i++) this.step();
+    }
   }
 
   // Same seed every time, so the scene at the end matches the first frame.
@@ -94,7 +103,7 @@ export class Sim {
   get progress() {
     if (this.phase === 'play') return 0.7 * Math.min(1, Math.log(this.total) / Math.log(this.max));
     if (this.phase === 'full') return 0.7 + (0.12 * (this.t - this.tFull)) / (SETTLE + TENSION);
-    return Math.min(1, 0.82 + (0.18 * this.tau) / (this.tEnd + REBUILD));
+    return Math.min(1, 0.82 + (0.18 * this.tau) / (this.tEnd + (this.creature ? 0 : REBUILD)));
   }
 
   // ---- effects used by the machines ------------------------------------------
@@ -202,13 +211,13 @@ export class Sim {
     const total = this.total;
     this.fill = clamp(total / this.max);
     // The machine speeds up as it fills, and catches up if it falls behind.
-    const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.recipe.fillTime), 0.8));
-    this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.recipe.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
+    const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.fillTime), 0.8));
+    this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
     // Never longer than 30 seconds: past this point the balls it has grow to fit.
-    this.halt = total >= this.max || this.t > LAST_CATCH;
+    this.halt = total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? LATEST : this.lastCatch);
     // With few balls there is no pull at all, only bounces. A crowd gets a gentle
     // current, so the machine keeps finding balls and the video stays short.
-    this.lag = clamp(Math.log(target / total) - 0.25, 0, 1.4);
+    this.lag = clamp(Math.log(target / total) - 0.25, 0, this.invite === undefined ? 1.4 : 2.4);
     this.help = Math.max(this.lag * ramp(total, 6, 26), 0.9 * ramp(this.fill, 0.12, 0.4));
     if (this.frame === 8) this.kickOff();
     this.machine.update(this, DT * this.rate);
@@ -216,7 +225,7 @@ export class Sim {
     this.steer();
     this.r += (this.radiusFor(total) - this.r) * 0.15;
     for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
-    if (this.halt && !this.batches.length && this.machine.parked) { this.phase = 'full'; this.tFull = this.t; this.sound('jam', 0.8); }
+    if (this.halt && !this.batches.length && this.machine.parked) { this.phase = 'full'; this.tFull = this.t; this.sound('jam', 0.8); if (this.invite) this.guest = new CREATURES[this.recipe.ending](this); }
   }
 
   // The first ball rests for a moment, then shoots off.
@@ -266,6 +275,7 @@ export class Sim {
     for (let i = 0; i < this.n; i++) { this.vx[i] += (this.rng.f() - 0.5) * j; this.vy[i] += (this.rng.f() - 0.5) * j; }
     this.r += (this.radiusFor(this.n) - this.r) * 0.1;
     for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
+    this.guest?.think(6);
     if (u >= 1) this.boom();
   }
 
@@ -423,6 +433,7 @@ export class Sim {
   // ---- the payoff ------------------------------------------------------------------------------
 
   boom() {
+    if (this.guest) { this.phase = 'after'; this.tau = 0; this.marks.clear(); this.creature = this.guest; this.tEnd = this.creature.len; this.creature.begin(); return; }
     this.phase = 'after'; this.tau = 0; this.speed = 1; this.tEnd = ENDING_TIME[this.recipe.ending]; this.tension = 0;
     this.marks.clear();
     if (this.recipe.ending !== 'chain') this.breakRing(1);
@@ -449,6 +460,7 @@ export class Sim {
   }
 
   afterFrame() {
+    if (this.creature) { if (this.creature.update()) this.done = true; return this.creature.dt; }
     // Slow motion right after the bang lets you see every ball fly.
     const slowEnd = { blast: 0.62, flood: 0.25, blackhole: 0.45, chain: this.tEnd - 1.15 }[this.recipe.ending];
     const from = this.recipe.ending === 'chain' ? this.tEnd - 1.57 : 0.05, slow = this.tau < from || this.tau > slowEnd ? 1 : 0.24;

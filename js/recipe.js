@@ -10,7 +10,7 @@ const COLOR_SETS = [
 ];
 const BACKDROPS = [['#0b0a16', '#000000'], ['#0a0f1c', '#000001'], ['#150a16', '#010001'], ['#07130f', '#000000'], ['#140c07', '#000000']];
 const STYLES = ['steel', 'forge', 'neon', 'gold', 'glass'];
-const ENDINGS = ['blast', 'flood', 'blackhole', 'chain'];
+const ENDINGS = ['blast', 'flood', 'blackhole', 'chain']; // what Auto picks from; creatures are chosen by hand
 
 // walls: the arenas each machine works in.
 const MACHINES = {
@@ -33,7 +33,7 @@ export const OPTIONS = [
   { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
   { key: 'style', label: 'Metal', choices: [['steel', 'Steel'], ['forge', 'Hot iron'], ['neon', 'Neon'], ['gold', 'Gold'], ['glass', 'Glass']] },
   { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
-  { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain']] },
+  { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
 ];
 const BALLS = { small: 11.6, medium: 13.5, big: 17 };
 const COLOR_NAMES = ['bright', 'soft', 'deep'];

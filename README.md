@@ -7,7 +7,7 @@ and explodes.
 
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
 - 8 machines (press, flower, jaws, gears, claws, scissors, crane, carousel)
-- 3 arenas (box, hexagon, circle), 5 metal styles, 4 endings
+- 3 arenas (box, hexagon, circle), 5 metal styles, 7 endings (three with a creature: monster, octopus, snake)
 - Choose the machine, walls, bounce, ball size, metal, colours and ending, or leave them on Auto
 - The number caught is different every time, and it always comes out doubled
 - Every split gets a new colour
@@ -62,6 +62,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | `js/machines.js` | The 8 machines |
 | `js/shape.js` | The walls: box, hexagon, circle |
 | `js/sim.js` | Ball physics, timing, explosions |
+| `js/creatures.js` | The monster, octopus and snake endings |
 | `js/scene.js` | Drawing |
 | `js/sound.js` | All sound effects |
 | `js/export.js`, `js/mp4.js` | Making the video file |

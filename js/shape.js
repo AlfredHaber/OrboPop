@@ -17,6 +17,8 @@ export function makeShape(kind, R) {
   return {
     kind, walls, rim,
     inside(x, y, margin = 0) { return walls ? walls.every((w) => x * w.nx + y * w.ny <= w.d - margin) : x * x + y * y <= (R - margin) ** 2; },
+    // Height of the bottom wall at this x.
+    floor(x) { return walls ? Math.min(...walls.filter((w) => w.ny > 0.01).map((w) => (w.d - x * w.nx) / w.ny)) : Math.sqrt(Math.max(0, R * R - x * x)); },
     // Nearest point that keeps this distance from every wall.
     clamp(x, y, margin) {
       if (!walls) { const d = Math.hypot(x, y), m = R - margin; return d > m ? [(x * m) / d, (y * m) / d] : [x, y]; }

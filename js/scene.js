@@ -89,10 +89,12 @@ export class Scene {
     if (S.hole > 0) this.blackHole(S);
     this.balls(S);
     for (const b of S.batches) this.batch(S, b);
+    if (S.creature) S.creature.drawHero(this, true);
     if (S.show > 0) this.machine(S);
     if (S.ring > 0) this.ring(S);
     this.debris(S); this.shards(S); this.pops(S); this.shocks(S); this.particles(S);
     this.closeBalls(S);
+    if (S.creature) S.creature.draw(this);
 
     this.bloom();
     if (S.flash > 0.01) { c.globalAlpha = Math.min(1, S.flash * 0.95); c.fillStyle = '#fffaf0'; c.fillRect(0, 0, W, H); c.globalAlpha = 1; }
@@ -139,7 +141,7 @@ export class Scene {
     }
     const show = S.ballShow, born = (i) => Math.min(1, 0.5 + age[i] / 0.16);
     // A darker ball behind each one closes the slits, so a full circle has no holes.
-    const deep = !loose ? ramp(S.fill, 0.2, 0.55) : this.recipe.ending === 'flood' ? ramp(S.tau, 0.25, 0.7) : 0;
+    const deep = S.creature ? ramp(S.fill, 0.01, 0.08) : !loose ? ramp(S.fill, 0.2, 0.55) : this.recipe.ending === 'flood' ? ramp(S.tau, 0.25, 0.7) : 0;
     if (deep > 0) for (let i = 0; i < n; i++) if (!dead[i]) this.stamp(x[i], y[i], S.r * size[i] * born(i) * (1 + 0.24 * deep), color[i], 1);
     for (let i = 0; i < n; i++) {
       if (dead[i] || z[i] > 0) continue;
@@ -188,7 +190,7 @@ export class Scene {
   machine(S) {
     const { c } = this, m = S.machine, parts = m.parts(), heat = Math.min(1, m.heat);
     c.save(); c.globalAlpha = Math.min(1, S.show);
-    if (S.show !== 1) { c.translate(CX, CY); c.scale(S.show, S.show); c.translate(-CX, -CY); }
+    const grow = S.creature ? S.creature.grow : S.show; if (grow !== 1) { c.translate(CX, CY); c.scale(grow, grow); c.translate(-CX, -CY); }
     if (S.tension) c.translate(Math.sin(S.t * 97) * 4 * S.tension, Math.cos(S.t * 113) * 4 * S.tension);
     for (const p of parts) if (p.kind === 'rod') this.bar(p, 0);
     const arms = parts.filter((p) => p.kind === 'arm');
@@ -284,6 +286,12 @@ export class Scene {
   // ---- ring, light and explosions ------------------------------------------------------
 
   ring(S) {
+    const g = S.gate; if (!g || g.half < 1) { this.wall(S); return; }
+    // An open door in the bottom wall, with a bright post on each side.
+    const { c } = this; c.save(); c.beginPath(); c.rect(-200, -200, W + 400, H + 400); c.rect(CX - g.half, g.y - 160, 2 * g.half, 320); c.clip('evenodd'); this.wall(S); c.restore();
+    for (const s of [-1, 1]) { const x = s * g.half, y = CY + this.shape.floor(x); c.lineCap = 'round'; c.beginPath(); c.moveTo(CX + x, y - 13); c.lineTo(CX + x, y + 19); c.lineWidth = 15; c.strokeStyle = '#fff'; c.stroke(); }
+  }
+  wall(S) {
     const { c } = this, t = S.tension, tint = this.col(S.tint);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
     const arc = (w, style) => { this.trace(S.ring, 3); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };

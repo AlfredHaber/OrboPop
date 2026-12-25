@@ -53,6 +53,13 @@ const RECIPES = {
   suck: () => make(1.65, (t, s) => { const u = t / 1.65; return (low(s, high(s, s.noise(), 250), 350 + 5200 * u ** 3) * 1.1 + osc(s, 60 + 620 * u ** 3) * 0.5) * u ** 1.6; }),
   sparkle: () => make(1.1, (t) => { let v = 0; [1568, 2093, 2637, 3136, 4186].forEach((f, i) => { const u = t - i * 0.06; if (u > 0) v += Math.sin(TAU * f * u) * dec(u, 5) * 0.4; }); return v; }),
   firework: () => make(1.0, (t, s) => osc(s, 150 * dec(t, 13) + 48) * dec(t, 9) + low(s, s.noise(), 4000 * dec(t, 6) + 300) * dec(t, 9) + 0.32 * s.noise() * (Math.sin(t * 9000 + 40 * Math.sin(t * 700)) > 0.93 ? 1 : 0) * dec(t, 3)),
+  growl: () => make(0.9, (t, s) => { const f = 62 + 26 * Math.sin(t * 5) + 9 * Math.sin(t * 70); osc(s, f); return Math.tanh(2.6 * (((s.p % 1) * 2 - 1) * 0.6 + low(s, s.noise(), 420) * 0.9)) * Math.sin(Math.PI * Math.min(1, t / 0.9)) ** 0.6 * 0.75; }),
+  gulp: () => make(0.3, (t, s) => osc(s, 420 * dec(t, 9) + 90 + 160 * bump(t, 0.17, 0.04)) * (dec(t, 12) + 0.8 * bump(t, 0.17, 0.04))),
+  bite: () => make(0.26, (t, s) => 0.9 * osc(s, 190 * dec(t, 30) + 70) * dec(t, 20) + high(s, s.noise(), 1500) * dec(t, 60) * 0.9 + Math.sin(TAU * 1450 * t) * dec(t, 55) * 0.5),
+  huh: () => make(0.34, (t, s) => { const f = t < 0.13 ? 330 : 470 + 260 * (t - 0.13); return (osc(s, f) + 0.35 * Math.sin(s.p * TAU * 2)) * (t < 0.13 ? Math.sin((Math.PI * t) / 0.13) : Math.sin((Math.PI * (t - 0.13)) / 0.21)) * 0.6; }),
+  whistle: () => make(0.62, (t, s) => osc(s, 1500 * (260 / 1500) ** (t / 0.62) * (1 + 0.02 * Math.sin(t * 60))) * Math.sin((Math.PI * t) / 0.62) ** 0.4 * 0.55),
+  lick: () => make(0.14, (t, s) => osc(s, 300 + 1500 * (t / 0.14) ** 2) * Math.sin((Math.PI * t) / 0.14) * 0.6 + high(s, s.noise(), 2500) * dec(t, 40) * 0.25),
+  hiss: () => make(0.6, (t, s) => high(s, s.noise(), 3200) * Math.sin((Math.PI * t) / 0.6) * (0.7 + 0.3 * Math.sin(t * 130)) * 0.6),
   draw: () => make(0.6, (t, s) => osc(s, 420 + 900 * t) * Math.sin((Math.PI * t) / 0.6) ** 2 * 0.5 + 0.2 * low(s, s.noise(), 4000) * Math.sin((Math.PI * t) / 0.6) ** 2),
 };
 
