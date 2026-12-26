@@ -1,22 +1,34 @@
-import { makeRng } from './util.js';
-import { LOOPS, GRAINS, STEPS } from './noises.js';
+import { makeRng, clamp } from './util.js';
+import { GRAINS } from './noises.js';
 
 // What you hear. The video sends out small events ("the machine closes", "a ball
 // touched the border", "these balls doubled"). Each belongs to one of four parts,
 // and every part has its own sound, its own switch and its own volume.
 //
-//   bg    background sound: the machine, or something that always repeats
+//   bg    background sound: the machine
 //   pop   every time balls double
 //   wall  every time a ball touches the border
 //   boom  the explosion and what leads up to it
 
 export const PARTS = {
-  bg: { label: 'Background sound', hint: 'Always repeating, or in time with the machine' },
+  bg: { label: 'Background sound', hint: 'The machine, in time with every move' },
   pop: { label: 'Pop sound', hint: 'Every time balls double' },
   wall: { label: 'Border sound', hint: 'Every time a ball touches the border' },
   boom: { label: 'Explosion sound', hint: 'The big ending' },
 };
 export const PART_IDS = Object.keys(PARTS);
+
+// Machines, made of real recordings. bed: motors that never stop, as [sound, loudness,
+// speed]. up: it starts to close. hit: steel meets steel, never the same one twice.
+// push: how hard the pump works during the crush. step: a few balls give way. down: it opens.
+const MACHINES = {
+  hydraulic: { label: 'Hydraulic press', bed: [['pump', 0.14, 1]], up: ['valve', 0.2, 0.8], hit: ['strike', 'clunk', 'clank'], hard: 0.62, push: [0.42, 1], step: ['snap', 'punch'], down: ['exhaust', 0.26, 0.85] },
+  air: { label: 'Air press', bed: [['pump', 0.075, 1.3]], up: ['valve', 0.36, 1.1], hit: ['clank', 'punch', 'clunk'], hard: 0.55, push: [0.26, 1.25], step: ['snap'], down: ['exhaust', 0.42, 1.1] },
+  punch: { label: 'Punch press', bed: [['strokes', 0.15, 1.1], ['pump', 0.07, 0.9]], up: ['valve', 0.14, 1.2], hit: ['punch', 'clunk', 'punch', 'clank'], hard: 0.66, push: [0.26, 1.1], step: ['punch', 'snap'], down: ['exhaust', 0.18, 1.2] },
+  gears: { label: 'Gear machine', bed: [['strokes', 0.24, 0.9], ['pump', 0.1, 0.8]], up: ['valve', 0.12, 0.7], hit: ['clunk', 'clank'], hard: 0.45, push: [0.22, 0.85], step: ['snap'], down: ['exhaust', 0.16, 0.8] },
+};
+// Which one each machine of the video is, and how deep it sounds.
+const BODY = { rams: ['hydraulic', 1], jaws: ['hydraulic', 0.88], star: ['hydraulic', 0.94], beads: ['hydraulic', 1.06], bloom: ['punch', 0.95], scissors: ['punch', 1.15], relay: ['air', 1.08], crane: ['air', 1], carousel: ['air', 0.92], mill: ['gears', 1], roller: ['gears', 0.88] };
 
 // Instruments. inst: made in sound.js. key: steps up or down. up: how high the
 // small hits sing. road: the chords, one after the other.
@@ -33,12 +45,12 @@ const TUNED = {
 const tuned = Object.entries(TUNED).map(([id, m]) => [id, m.label]), grains = Object.entries(GRAINS).map(([id, g]) => [id, g[0]]);
 // The samples of each part.
 export const SAMPLES = {
-  bg: Object.entries(LOOPS).map(([id, l]) => [id, l[0]]), // the machines are added in recipe.js, where their names are
-  pop: [...grains, ['classic', 'Classic'], ...tuned, ['song', 'Guess the song'], ['storm', 'Song storm']],
-  wall: [['tap', 'Soft tap'], ...grains, ...tuned, ['song', 'Guess the song']],
+  bg: Object.entries(MACHINES).map(([id, m]) => [id, m.label]),
+  pop: [...grains, ['ting', 'Glass ting'], ['classic', 'Classic'], ...tuned, ['song', 'Guess the song'], ['storm', 'Song storm']],
+  wall: [['tap', 'Soft tap'], ['glass', 'Glass ticks'], ...grains, ...tuned, ['song', 'Guess the song']],
   boom: [['classic', 'Big boom'], ['bass', 'Deep bass'], ['fireworks', 'Fireworks'], ['sparkle', 'Sparkle']],
 };
-export const usual = (part, machine) => ({ bg: machine, pop: 'bubbles', wall: 'tap', boom: 'classic' })[part];
+export const usual = (part, machine) => ({ bg: BODY[machine][0], pop: 'bubbles', wall: 'tap', boom: 'classic' })[part];
 export const clipId = (kind) => (/^clip:\d+$/.test(kind) ? +kind.slice(5) : 0);
 
 // Old melodies that belong to everyone, as steps above middle C. beats and speed
@@ -78,8 +90,8 @@ export const WAYS = {
 };
 
 const OWNER = {
-  'm-up': 'bg', 'm-hit': 'bg', 'm-press': 'bg', 'm-down': 'bg', 'm-turn': 'bg', 'm-thud': 'bg', 'm-grind': 'bg', knock: 'bg', broke: 'bg', back: 'bg',
-  burst: 'pop', pop: 'pop', bounce: 'wall', tick: 'wall', bead: 'wall',
+  'm-up': 'bg', 'm-hit': 'bg', 'm-press': 'bg', 'm-down': 'bg', 'm-step': 'bg', 'm-turn': 'bg', 'm-thud': 'bg', 'm-grind': 'bg', knock: 'bg', broke: 'bg', back: 'bg',
+  burst: 'pop', pop: 'pop', bounce: 'wall', tick: 'wall', bead: 'wall', touch: 'wall',
   brim: 'boom', riser: 'boom', heart: 'boom', crack: 'boom', jam: 'boom', boom: 'boom', firework: 'boom',
 };
 const PENTA = [0, 2, 4, 7, 9];
@@ -90,7 +102,7 @@ const step = (n) => PENTA[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5);
 export class Director {
   constructor(recipe, clips = []) {
     this.recipe = recipe; this.rng = makeRng(recipe.seed ^ 0xb0b); this.last = {}; this.note = 0;
-    this.live = []; this.heads = {}; this.chord = -1; this.walk = 5; this.count = 0; this.gone = false;
+    this.live = []; this.heads = {}; this.chord = -1; this.walk = 5; this.count = 0; this.gone = false; this.turn = 0; this.deep = BODY[recipe.machine][1];
     this.on = {}; this.kind = {}; this.vol = {}; this.clip = {};
     for (const p of PART_IDS) {
       const m = recipe.mix[p], id = clipId(m.kind), own = id && clips.find((c) => c.id === id);
@@ -106,7 +118,8 @@ export class Director {
     for (const p of PART_IDS) {
       const m = recipe.mix[p]; if (!m.on) continue;
       const k = clipId(m.kind) ? usual(p, recipe.machine) : m.kind;
-      if (p === 'bg') out.push(...(LOOPS[k] ? [k] : STEPS.map((s) => `${k}-${s}`)));
+      if (p === 'bg') { const m = MACHINES[k]; out.push(...[...m.bed.map((b) => b[0]), m.up[0], ...m.hit, ...m.step, m.down[0], 'squeeze', 'stop'].map((s) => `steel-${s}`)); }
+      else if (k === 'ting' || k === 'glass') out.push('glass', 'ting');
       else if (GRAINS[k]) out.push(k, ...(p === 'pop' ? [`${k}-some`, `${k}-many`] : []));
       else if (TUNED[k]) out.push(TUNED[k].inst, 'swell'); else if (k === 'song') out.push('piano'); else if (k === 'storm') out.push(`tune-${recipe.song}`);
     }
@@ -117,14 +130,13 @@ export class Director {
 
   // What has to be running at second t, whatever happens in the video.
   bed(t = 0) {
-    const { bg } = this.kind, c = this.clip.bg; if (!this.on.bg) return [];
+    const m = MACHINES[this.kind.bg], c = this.clip.bg; if (!this.on.bg) return [];
     if (c) return c.when === 'loop' ? [{ name: c.name, gain: 0.42 * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }] : [];
-    if (LOOPS[bg]) return [{ name: bg, gain: 0.3 * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }];
-    return this.gone ? [] : [{ name: `${bg}-bed`, gain: (bg === 'mill' || bg === 'roller' ? 0.24 : 0.13) * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }];
+    return this.gone ? [] : m.bed.map(([s, gain, rate]) => ({ name: `steel-${s}`, gain: gain * this.vol.bg, rate: rate * (0.5 + 0.5 * this.deep), pan: 0, loop: true, offset: t }));
   }
 
   play(events, t) {
-    const all = [];
+    const all = []; this.counted = events.some((e) => e.name === 'touch');
     for (const e of events) {
       const p = OWNER[e.name] || 'boom'; // creatures, and everything else in an ending
       if (e.name === 'broke' || e.name === 'back') this.gone = e.name === 'broke';
@@ -139,47 +151,66 @@ export class Director {
   // ---- the machine -------------------------------------------------------------------
 
   bg(e, t, out) {
-    const { bg } = this.kind, c = this.clip.bg, say = (name, gain, rate = e.rate) => out.push({ name, gain, rate, pan: e.pan });
+    const m = MACHINES[this.kind.bg], c = this.clip.bg, n = e.name;
     if (c) {
       // The gears never close, so there it follows the crushing.
       const cue = ['mill', 'roller'].includes(this.recipe.machine) ? 'm-press' : 'm-up';
-      if (c.when === 'work' && e.name === cue && !this.wait('work', t, 0.15)) out.push({ name: c.name, gain: 0.9, rate: 1, pan: 0, cut: true });
+      if (c.when === 'work' && n === cue && !this.wait('work', t, 0.15)) out.push({ name: c.name, gain: 0.9, rate: 1, pan: 0, cut: true });
       return;
     }
-    if (LOOPS[bg]) return;
-    const n = e.name;
-    if (n === 'broke') out.push({ name: `${bg}-bed`, gain: 1, rate: 1, pan: 0, end: 0.7 });
-    else if (n === 'm-up') { if (!this.wait(n, t, 0.04)) say(`${bg}-up`, 0.32 * e.gain); }
-    else if (n === 'm-turn') say(`${bg}-up`, 0.18 * e.gain);
-    else if (n === 'm-hit') { if (!this.wait(n, t, 0.04)) say(`${bg}-hit`, 0.42 * e.gain); }
-    else if (n === 'm-press') { if (!this.wait(n, t, 0.09)) say(`${bg}-press`, 0.46 * e.gain); }
-    else if (n === 'm-down') { if (!this.wait(n, t, 0.04)) say(`${bg}-down`, 0.27 * e.gain); }
-    else if (n === 'm-thud') say('thud', 0.6 * e.gain); else if (n === 'm-grind') say('crunch', 0.5 * e.gain);
-    else if (n === 'knock' && !this.wait(n, t, 0.07)) say('tick', 0.45 * e.gain, e.rate * 0.6);
+    // Real steel never sounds the same twice.
+    const say = (s, gain, rate = 1, o = {}) => out.push({ name: `steel-${s}`, gain, rate: rate * this.deep * this.rng.range(0.95, 1.05), pan: e.pan * 0.7, ...o });
+    if (n === 'broke') { for (const [s] of m.bed) out.push({ name: `steel-${s}`, gain: 1, rate: 1, pan: 0, end: 0.35 }); out.push({ name: 'steel-squeeze', gain: 1, rate: 1, pan: 0, end: 0.1 }); say('stop', 0.6); }
+    else if (n === 'm-up') { if (!this.wait(n, t, 0.05)) say(m.up[0], m.up[1] * e.gain, m.up[2]); }
+    else if (n === 'm-turn') say(m.up[0], 0.55 * m.up[1] * e.gain, 0.75 * m.up[2]);
+    else if (n === 'm-hit') { if (this.wait(n, t, 0.05)) return; say(m.hit[this.turn++ % m.hit.length], m.hard * e.gain); out.push({ name: 'thud', gain: 0.3 * e.gain, rate: 0.9 * this.deep, pan: 0 }); }
+    else if (n === 'm-press') { if (!this.wait(n, t, 0.12)) say('squeeze', m.push[0] * e.gain, m.push[1], { cut: true }); }
+    else if (n === 'm-step') { if (!this.wait(n, t, 0.05)) say(m.step[this.turn++ % m.step.length], 0.34 * e.gain, this.rng.range(0.75, 1.15)); }
+    else if (n === 'm-down') { if (this.wait(n, t, 0.05)) return; out.push({ name: 'steel-squeeze', gain: 1, rate: 1, pan: 0, end: 0.14 }); say(m.down[0], m.down[1] * e.gain, m.down[2]); }
+    else if (n === 'm-thud') say('clunk', 0.42 * e.gain, 0.85); else if (n === 'm-grind') say('snap', 0.5 * e.gain, 0.6);
+    else if (n === 'knock' && !this.wait(n, t, 0.07)) out.push({ ...e, name: 'tick', gain: 0.32 * e.gain, rate: e.rate * 0.6 });
   }
 
   // ---- balls doubling -------------------------------------------------------------------
 
   pop(e, t, out) {
-    const { pop } = this.kind, c = this.clip.pop, k = e.k || 1;
-    if (c) { this.own(c, e, t, out); return; }
-    if (this.music) { this.tune(this.music, e, t, out); return; }
+    const { pop } = this.kind, c = this.clip.pop, k = e.k || 1, next = e.more ? { ...e, name: 'pop' } : e; // the same handful going on is a smaller hit
+    if (c) { this.own(c, next, t, out); return; }
+    if (this.music) { this.tune(this.music, next, t, out); return; }
     if (pop === 'song') { this.melody(e, t, out); return; }
+    if (pop === 'ting') {
+      if (e.name === 'pop') out.push({ name: 'glass', gain: 0.4, rate: this.rng.range(0.8, 1.3), pan: e.pan });
+      else {
+        // One clear ting for every crush, then the balls trickle out.
+        if (!this.wait('ting', t, e.more ? 0.45 : 0.05)) out.push({ name: 'ting', gain: 0.8, rate: this.rng.range(0.95, 1.07), pan: e.pan * 0.6 });
+        for (let i = 0, late = 0.02; i < Math.min(6, k); i++) { out.push({ name: 'glass', gain: 0.34, rate: 2 ** this.rng.range(-0.38, 0.38), pan: e.pan + this.rng.range(-0.3, 0.3), delay: late }); late += this.rng.range(0.012, 0.04); }
+      }
+      return;
+    }
     if (e.name === 'pop') { out.push({ ...e, name: GRAINS[pop] ? pop : 'pop', gain: e.gain * 0.8 }); return; }
     this.count++;
-    if (pop === 'classic') {
+    if (pop === 'classic' && e.more) { out.push({ ...e, gain: e.gain * 0.5 }); for (let i = 0; i < Math.min(4, k); i++) out.push({ name: 'pop', gain: 0.35, rate: 0.8 + this.rng.f() * 0.7, pan: e.pan, delay: i * 0.03 }); }
+    else if (pop === 'classic') {
       out.push(e, { name: 'chime', gain: 0.3, rate: 2 ** (PENTA[this.count % 5] / 12 + Math.floor(this.count / 5) % 6 * 0.25 - 0.25), pan: e.pan });
       for (let i = 0; i < Math.min(5, k); i++) out.push({ name: 'pop', gain: 0.35, rate: 0.8 + this.rng.f() * 0.7, pan: e.pan });
     } else if (k <= 6) {
       // Few balls: you hear every single one of them.
       for (let i = 0, late = 0; i < 2 * k; i++) { out.push({ name: pop, gain: 0.85, rate: 0.85 + 0.45 * this.rng.f(), pan: e.pan + (this.rng.f() - 0.5) * 0.5, delay: late }); late += this.rng.range(0.022, 0.06) * (k > 3 ? 0.6 : 1); }
-    } else out.push({ name: `${pop}-${k < 45 ? 'some' : 'many'}`, gain: 0.85, rate: 0.94 + 0.14 * this.rng.f(), pan: e.pan * 0.6 });
+    } else out.push({ name: `${pop}-${k < 45 || e.more ? 'some' : 'many'}`, gain: e.more ? 0.68 : 0.85, rate: 0.94 + 0.14 * this.rng.f(), pan: e.pan * 0.6 });
   }
 
   // ---- balls touching the border ------------------------------------------------------------
 
   wall(e, t, out) {
     const { wall } = this.kind, c = this.clip.wall, many = e.name === 'tick';
+    // Glass: every single touch is heard, each a little higher or lower, until it rains.
+    if (e.name === 'touch') {
+      if (c || wall !== 'glass') return;
+      this.rain = (this.rain || 0) * 0.9 + Math.min(3, e.k) * 0.1; const gain = 0.5 / (1 + this.rain) ** 0.8;
+      for (let i = 0; i < Math.min(2, e.k); i++) out.push({ name: 'glass', gain: gain * this.rng.range(0.7, 1.15), rate: 2 ** this.rng.range(-0.38, 0.38), pan: clamp(e.pan + this.rng.range(-0.3, 0.3), -0.8, 0.8), delay: e.k > 1 ? this.rng.f() / 60 : 0 });
+      return;
+    }
+    if (!c && wall === 'glass' && e.name !== 'bead') { if (!this.counted) out.push({ name: 'glass', gain: 0.5, rate: e.rate, pan: e.pan }); return; }
     if (c) { this.own(c, e, t, out); return; }
     if (TUNED[wall]) { this.tune({ ...this.tone, inst: TUNED[wall].inst, up: TUNED[wall].up, gain: TUNED[wall].gain }, e, t, out); return; }
     if (wall === 'song') { this.melody(e, t, out); return; }

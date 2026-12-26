@@ -1,7 +1,7 @@
 # OrboPop
 
 Two new satisfying ball videos every day, made on your phone or laptop.
-Balls bounce off the walls like billiards. A machine catches them, crushes them,
+Balls bounce off the walls like billiards. A machine catches them, crushes them bit by bit,
 and lets twice as many out. The machine never stops: when the arena is completely
 full it crushes one more time, and the moment those balls double, everything explodes.
 Sometimes the machine breaks, sometimes it just keeps working while the balls fly.
@@ -52,10 +52,12 @@ Tap **Sounds**. Every sound has its own card, and tapping a sample plays it.
 
 | Sound | When you hear it | Samples |
 | --- | --- | --- |
-| Background sound | Always. On Auto every machine makes its own noise, in time with what it does | 11 machines, rain, ocean, fireplace, train, clock, heartbeat, calm chords, soft beat |
-| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, classic, 7 instruments, guess the song, song storm |
-| Border sound | Every time a ball touches the border | soft tap, and most of the pop sounds |
+| Background sound | Always, in time with every move of the machine. Real recordings. On Auto each machine has its own | hydraulic press, air press, punch press, gear machine |
+| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, glass ting, classic, 7 instruments, guess the song, song storm |
+| Border sound | Every time a ball touches the border | soft tap, glass ticks (every single touch is heard), and most of the pop sounds |
 | Explosion sound | The ending | big boom, deep bass, fireworks, sparkle |
+
+A shuffle also decides which sounds are on and off. A sound you choose by hand always stays.
 
 ### Your own sounds
 
@@ -92,7 +94,8 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | `js/creatures.js` | The monster, octopus and snake endings |
 | `js/scene.js` | Drawing |
 | `js/synth.js` | The tools every sound is built with |
-| `js/noises.js` | Machine sounds, sounds that repeat, and the sound of one ball |
+| `js/noises.js` | The machine recordings, and the sound of one ball |
+| `audio/` | Real presses, cut into single moves (see below) |
 | `js/sound.js` | Instruments, effects and the mixer |
 | `js/packs.js` | Which sound plays when |
 | `js/clips.js` | Your own sounds |
@@ -100,3 +103,12 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | `js/video.js` | Starts the right kind of video |
 | `js/export.js`, `js/mp4.js` | Making the video file |
 | `js/app.js` | Buttons and preview |
+
+## Where the machine sounds come from
+
+All of them are public domain (CC0) recordings from freesound.org, free to use in any video:
+
+- [Hydraulic press working and shut down](https://freesound.org/people/Andriejus/sounds/866648/)
+- [Press at work](https://freesound.org/people/mark646/sounds/209217/)
+- [Punch press, 20 ton](https://freesound.org/people/dnewtonjr/sounds/232597/) and [10 ton](https://freesound.org/people/dnewtonjr/sounds/232598/)
+- [Pneumatics of a screen printing machine](https://freesound.org/people/JappeHallunken/sounds/501304/)

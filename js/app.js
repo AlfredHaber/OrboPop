@@ -274,9 +274,9 @@ async function hearPart(part) {
   const d = new Director(r, clips), at = ctx.currentTime + 0.05, w = r.machine === 'beads' ? 'bead' : 'bounce';
   for (const e of d.bed()) mixer.play({ ...e, stop: 4.5 }, at);
   const show = {
-    bg: [[0.1, 'm-up'], [0.5, 'm-hit'], [0.52, 'm-press'], [0.95, 'm-down'], [2.1, 'm-up'], [2.5, 'm-hit'], [2.52, 'm-press'], [2.95, 'm-down']],
+    bg: [0.1, 2.2].flatMap((t) => [[t, 'm-up'], [t + 0.35, 'm-hit'], [t + 0.36, 'm-press'], [t + 0.55, 'm-step'], [t + 0.72, 'm-step'], [t + 0.86, 'm-step'], [t + 1.05, 'm-down']]),
     pop: [[0, 'burst', 1], [0.55, 'burst', 4], [1.15, 'burst', 20], [1.9, 'burst', 120]],
-    wall: [[0, w], [0.24, w], [0.42, w], [0.72, w], [0.9, w], [1.04, w]], boom: [[0, 'brim'], [0.2, 'riser', 2], [1.2, 'boom'], [1.2, 'firework']],
+    wall: r.mix.wall.kind === 'glass' && w === 'bounce' ? [0, 0.3, 0.5, 0.58, 0.8, 0.86, 0.93, ...Array.from({ length: 50 }, (_, i) => 1.1 + i / 40)].map((t) => [t, 'touch']) : [[0, w], [0.24, w], [0.42, w], [0.72, w], [0.9, w], [1.04, w]], boom: [[0, 'brim'], [0.2, 'riser', 2], [1.2, 'boom'], [1.2, 'firework']],
   }[part];
   for (const [t, name, k = 1] of show) for (const e of d.play([{ name, gain: name[0] === 'm' ? 1 : name === 'riser' ? 0.95 : 0.8, rate: name === 'riser' ? 2 : 1 + (name === w ? 0.12 * Math.sin(t * 9) : 0), pan: 0, k }], t)) mixer.play(e, at + t);
 }
@@ -344,6 +344,8 @@ $('sound').onclick = toggleSound;
 $('play').onclick = $('pause').onclick = () => setPlaying(!playing);
 $('reset').onclick = () => { picks[slot] = {}; day.saved[slot] = false; keepPicks(); keepDay(); show(); };
 $('shuffle').onclick = () => {
+  // What is on and off is part of the surprise. Only a sound that was chosen by hand stays.
+  for (const p of PART_IDS) { const m = picks[slot].mix?.[p]; if (m && !m.kind) { delete m.on; if (!Object.keys(m).length) unmix(p); } } keepPicks();
   // Two different videos, unless this machine was chosen by hand.
   do day.shuffle[slot]++; while (!picks[slot].machine && recipeOf(slot).machine === recipeOf(1 - slot).machine);
   day.saved[slot] = false; keepDay(); card = 'open'; show(); drawPicked(true);

@@ -12,13 +12,6 @@ export function make(seconds, fn) {
   for (let i = 0; i < n; i++) out[i] = fn(i / RATE, st) * Math.min(1, i / 48) * Math.min(1, (n - i) / 480);
   return level(out);
 }
-// A sound that can repeat for ever: its end melts into its beginning.
-export function loop(seconds, fn) {
-  const n = Math.round(seconds * RATE), extra = Math.min(n >> 2, 12000), raw = new Float32Array(n + extra), st = state(n);
-  for (let i = 0; i < n + extra; i++) raw[i] = fn(i / RATE, st);
-  for (let i = 0; i < extra; i++) { const u = i / extra; raw[i] = raw[i] * u + raw[n + i] * (1 - u); }
-  return level(raw.slice(0, n));
-}
 // Oscillator with a moving pitch, and one-pole filters for noise.
 export const osc = (s, f, k = 'p') => { s[k] += f / RATE; return Math.sin(s[k] * TAU); };
 export const low = (s, v, f, k = 'a') => (s[k] += (v - s[k]) * (1 - Math.exp((-TAU * f) / RATE)));

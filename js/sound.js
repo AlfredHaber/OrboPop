@@ -3,7 +3,7 @@ import { RATE, make, osc, low, high, dec, bump } from './synth.js';
 import { noise } from './noises.js';
 import { opening } from './packs.js';
 
-// Every sound is generated here from maths, so there is nothing to license.
+// The machines are real recordings (see noises.js), every other sound is made here.
 // Preview and saved file go through the same mixer, so they sound the same.
 
 export { RATE };
@@ -80,7 +80,7 @@ function even(d) { let e = 0; for (const v of d) e += v * v; const k = Math.min(
 export const SOUND_NAMES = [...Object.keys(RECIPES), ...Object.keys(INSTRUMENTS)];
 // Building a sound takes a moment, so it happens once, and only when it is needed.
 async function getSound(name) {
-  if (!bank.has(name)) { const build = RECIPES[name] || INSTRUMENTS[name] || (name.startsWith('tune-') && (() => tune(name.slice(5)))) || (() => noise(name)); const d = await build(); if (!d) return null; if (!RECIPES[name]) even(d); bank.set(name, d); await nap(); }
+  if (!bank.has(name)) { const build = RECIPES[name] || INSTRUMENTS[name] || (name.startsWith('tune-') && (() => tune(name.slice(5)))) || (() => noise(name)); let d; try { d = await build(); } catch { return null; } if (!d) return null; if (!RECIPES[name]) even(d); bank.set(name, d); await nap(); }
   return bank.get(name);
 }
 

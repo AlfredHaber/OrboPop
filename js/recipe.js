@@ -48,8 +48,6 @@ export const OPTIONS = [
   { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
   { key: 'finish', label: 'Machine at the end', only: (r) => r.machine !== 'beads' && !CREATURES.includes(r.ending), choices: [['breaks', 'Breaks'], ['works', 'Keeps working']] },
 ];
-// Every machine also has its own background sound.
-SAMPLES.bg.push(...Object.entries(MACHINES).map(([id, m]) => [id, `${m.label} machine`]));
 export const soundName = (part, kind, clips = []) => (clipId(kind) ? clips.find((c) => c.id === clipId(kind))?.title || 'My sound' : SAMPLES[part].find(([id]) => id === kind)?.[1]);
 export const isSound = (part, kind) => !!clipId(kind) || SAMPLES[part].some(([id]) => id === kind);
 // Not every choice makes sense for every video.
@@ -88,16 +86,22 @@ export function makeRecipe(seedText, machineId, picks = {}) {
 
 // The four sounds of a video: which one, on or off, and how loud.
 function mixOf(recipe, picks = {}, auto = {}) {
-  const mix = {}; for (const p of PART_IDS) { const a = { kind: usual(p, recipe.machine), on: true, vol: 1, ...auto[p] }; mix[p] = { ...a, ...picks[p] }; } return mix;
+  const mix = {}; for (const p of PART_IDS) { const a = { kind: usual(p, recipe.machine), on: true, vol: 1, ...auto[p] }; if (picks[p]?.kind) a.on = true; mix[p] = { ...a, ...picks[p] }; } return mix;
 }
-// Sounds that go well together, for a shuffle.
-function surprise(recipe) {
-  const dice = makeRng(recipe.seed ^ 0x50d2), beads = recipe.machine === 'beads', of = (p, no = []) => dice.pick(SAMPLES[p].filter(([id]) => !no.includes(id)))[0], tunes = SAMPLES.wall.slice(-8).map(([id]) => id);
-  const pop = of('pop'), same = tunes.includes(pop);
-  return {
-    bg: { kind: dice.f() < 0.75 ? recipe.machine : dice.pick(['rain', 'ocean', 'chords', 'beat', 'clock', 'train']) }, pop: { kind: pop },
-    wall: { kind: beads ? dice.pick(['tap', ...tunes]) : same ? dice.pick([pop, 'tap']) : pop === 'storm' ? 'tap' : of('wall', tunes), on: beads || dice.f() < 0.65 }, boom: { kind: of('boom') },
-  };
+// Sounds that go well together, for a shuffle. It also decides which ones are on:
+// a good video is one clear idea, not everything at once.
+function surprise(recipe, picks = {}) {
+  const dice = makeRng(recipe.seed ^ 0x50d2), beads = recipe.machine === 'beads', all = SAMPLES.pop.map(([id]) => id), at = all.indexOf('classic'), real = all.slice(0, at + 1), tunes = all.slice(at + 1, -2);
+  const chosen = picks.pop?.kind, pop = chosen || dice.pick(dice.f() < 0.18 ? ['ting'] : dice.f() < 0.55 ? real : dice.f() < 0.6 ? tunes : ['song', 'storm']), boom = { kind: dice.pick(SAMPLES.boom)[0] };
+  // Your own sound, or a song: that is the star, so nothing gets in its way.
+  if (clipId(pop) || pop === 'storm') return { bg: { on: dice.f() < 0.35, vol: 0.6 }, pop: { kind: pop }, wall: { on: false }, boom };
+  if (pop === 'song') return { bg: { on: dice.f() < 0.5, vol: 0.7 }, pop: { kind: pop }, wall: { kind: 'song', on: beads || dice.f() < 0.5 }, boom };
+  // An instrument: the border plays along, the machine stays soft.
+  if (tunes.includes(pop)) return { bg: { on: dice.f() < 0.6, vol: 0.7 }, pop: { kind: pop }, wall: { kind: pop, on: beads || dice.f() < 0.7 }, boom };
+  // Glass: every touch is a small tick, every crush a ting. The machine is only far behind it.
+  if (pop === 'ting') return { bg: { on: dice.f() < 0.5, vol: 0.5 }, pop: { kind: pop }, wall: { kind: beads ? 'crystal' : 'glass', on: true }, boom };
+  // The real thing: the machine and the balls. Only sometimes you hear the border too.
+  return { bg: { on: true }, pop: { kind: pop }, wall: { kind: beads ? dice.pick(tunes) : dice.pick(['tap', 'glass', pop === 'classic' ? 'tap' : pop]), on: beads || dice.f() < 0.35 }, boom };
 }
 
 // Two different machines a day, going through all of them before any repeat.
@@ -106,7 +110,7 @@ export function dailyRecipe(dateKey, slot, shuffle = 0, picks = {}) {
   // Shuffling moves by three, which visits all eight machines.
   const recipe = makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length], picks);
   // Every shuffle also brings other sounds.
-  if (shuffle) recipe.mix = mixOf(recipe, picks.mix, surprise(recipe));
+  if (shuffle) recipe.mix = mixOf(recipe, picks.mix, surprise(recipe, picks.mix));
   return recipe;
 }
 

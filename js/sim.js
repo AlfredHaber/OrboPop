@@ -10,10 +10,10 @@ const DT = 1 / FPS, SUBSTEPS = 2;
 
 const SPEED = 620;       // balls fly straight at this speed, like billiards
 const SLOWEST = 200;     // with a chosen bounce below 100%, balls never get slower than this
-const LAST_CATCH = 21.8; // seconds; past this the balls it has grow until it is full, so every video stays under 30
-const LAST_CATCH_CREATURE = 20.2, LATEST = 20.9; // creatures need more time for their show; the second one is for slow fills
+const LAST_CATCH = 20.9; // seconds; past this the balls it has grow until it is full, so every video stays under 30
+const LAST_CATCH_CREATURE = 19.6, LATEST = 20.4; // creatures need more time for their show; the second one is for slow fills
 const SETTLE = 0.5;    // time for the last gaps to close, while the machine keeps working
-export const LAST_BITE = 1.0; // the last crush, against a completely full arena. It ends in the explosion.
+export const LAST_BITE = 1.35; // the last crush, against a completely full arena. It ends in the explosion.
 const BURST = 0.6;     // with a creature: the machine blows up, then he comes
 const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
 const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
@@ -114,7 +114,7 @@ export class Sim {
   // ---- effects used by the machines ------------------------------------------
 
   // k: how many balls it is about.
-  sound(name, gain = 1, rate = 1, pan = 0, k = 1) { if (this.events.length < 18) this.events.push({ name, gain, rate, pan, k }); }
+  sound(name, gain = 1, rate = 1, pan = 0, k = 1, more = false) { if (this.events.length < 18) this.events.push({ name, gain, rate, pan, k, more }); }
   spark(x, y, vx, vy, o = {}) {
     if (this.parts.length > 460) return;
     this.parts.push({ x, y, vx, vy, age: 0, life: 0.5, size: 5, color: 0, drag: 2.5, g: 0, ...o });
@@ -171,30 +171,58 @@ export class Sim {
     this.color[i] = color; this.dead[i] = 0; this.z[i] = 0; this.vz[i] = 0; this.group[i] = this.late;
   }
 
-  release(b, { dir = null, speed = 640 } = {}) {
-    const k = b.items.length, count = this.room(k), color = this.nextColor(b.items), rng = this.rng;
-    this.batches.splice(this.batches.indexOf(b), 1);
-    const step = this.r * 1.03, need = step * Math.sqrt(count), tight = Math.min(1, b.room / need);
-    const spin = rng.range(0, TAU);
-    for (let i = 0; i < count; i++) {
-      const a = spin + i * 2.39996, d = step * Math.sqrt(i + 0.4) * tight, ux = Math.cos(a), uy = Math.sin(a);
-      const out = dir === null ? speed * (0.5 + 0.6 * rng.f()) : 60 + 150 * (d / (need * tight));
-      const go = dir === null ? 0 : speed * rng.range(0.88, 1.1);
-      this.add(b.cx + ux * d, b.cy + uy * d, ux * out + Math.cos(dir || 0) * go, uy * out + Math.sin(dir || 0) * go, color);
+  // A handful is never crushed all at once. A few balls give way, the steel moves
+  // on, then a few more, and the doubled ones pour out while it is still closing.
+  // last: the bite that ends in the explosion keeps more than half for the end.
+  crush(b, last) {
+    const k = b.items.length, m = k < 4 ? k : Math.min(9, Math.round(2 + 0.75 * Math.log2(k))), size = Array.from({ length: m }, () => this.rng.range(0.5, 1.5));
+    if (last && m > 1) size[m - 1] = 1.25 * size.slice(0, -1).reduce((s, v) => s + v, 0);
+    const all = size.reduce((s, v) => s + v, 0); let left = k;
+    b.steps = size.map((v, j) => { const n = j === m - 1 ? left : clamp(Math.round((k * v) / all), 1, left - (m - 1 - j)); left -= n; return { n, at: j === m - 1 ? 1 : (j + 1 - this.rng.range(0, 0.3)) / m }; });
+    b.k = k; b.step = 0; b.color = this.nextColor(b.items); return 1 + 0.3 * (m - 1);
+  }
+  // However fast the machine runs, a crush never rushes: you have to see it happen.
+  get calm() { return Math.min(1, 1.6 / (this.rate || 1)); }
+  // How far the steel got, 0 to 1: it jumps forward when balls give way, then has to push again.
+  given(b, u) {
+    const j = Math.min(b.step, b.steps.length - 1), a = j ? b.steps[j - 1].at : 0, f = clamp((u - a) / Math.max(0.01, b.steps[j].at - a));
+    return (j + 0.62 * easeOut(clamp(f / 0.32)) + 0.38 * f) / b.steps.length;
+  }
+  // Splits every group whose moment has come. out: the openings, as [x, y, direction,
+  // speed], or a function that places the balls itself.
+  feed(b, u, out) {
+    while (b.step < b.steps.length && u >= b.steps[b.step].at) {
+      const { n } = b.steps[b.step], ca = Math.cos(b.axis), sa = Math.sin(b.axis), more = b.step++ > 0;
+      for (const it of b.items) { const dx = it.x - b.cx, dy = it.y - b.cy, p = (dx * ca + dy * sa) * b.sx, q = (-dx * sa + dy * ca) * b.sy; it.px = b.cx + p * ca - q * sa; it.py = b.cy + p * sa + q * ca; }
+      // Neighbours go together.
+      const c = this.rng.pick(b.items); for (const it of b.items) it.far = (it.px - c.px) ** 2 + (it.py - c.py) ** 2; b.items.sort((p, q) => p.far - q.far);
+      const count = this.room(n), group = b.items.splice(0, n); let mx = 0, my = 0;
+      for (const it of group) { mx += it.px / n; my += it.py / n; this.pop(it.px, it.py, this.r, it.c); if (this.rng.f() < 14 / n) this.burst(it.px, it.py, 2, 420, { color: it.c, size: 5 }); }
+      if (typeof out === 'function') out(group, count - n); else this.pour(count, out, b.color);
+      if (!b.items.length) this.batches.splice(this.batches.indexOf(b), 1);
+      this.celebrate(mx, my, n, b.color, more);
     }
-    this.celebrate(b.cx, b.cy, k, color);
-    return color;
+  }
+  pour(count, out, color) {
+    const { rng } = this, step = this.r * 1.03, spread = (v) => step * Math.sqrt(count / v.length), fits = out.filter(([x, y, a]) => { const d = Math.min(60, spread(out)); return this.shape.inside(x + Math.cos(a) * d - CX, y + Math.sin(a) * d - CY); }), list = fits.length ? fits : out, wide = spread(list);
+    const first = rng.int(0, list.length - 1), spin = rng.range(0, TAU);
+    for (let i = 0; i < count; i++) {
+      const [x, y, dir, speed = 640] = list[(first + i) % list.length], a = spin + i * 2.39996, d = step * Math.sqrt(Math.floor(i / list.length) + 0.3), go = dir + rng.range(-0.5, 0.5), v = speed * rng.range(0.7, 1.15);
+      const [px, py] = this.shape.clamp(x + Math.cos(dir) * wide + Math.cos(a) * d - CX, y + Math.sin(dir) * wide + Math.sin(a) * d - CY, this.r);
+      this.add(CX + px, CY + py, Math.cos(go) * v, Math.sin(go) * v, color);
+    }
   }
 
-  celebrate(x, y, k, color) {
-    const big = clamp(Math.log2(k + 1) / 8);
-    this.crushes++; this.tint = color; this.pulse = Math.max(this.pulse, 0.45 + 0.55 * big);
-    this.shake += 5 + 17 * big;
-    this.shock(x, y, { size: 130 + 260 * big, width: 9 + 13 * big, color, life: 0.4 + 0.15 * big });
-    this.shock(x, y, { size: 70 + 130 * big, width: 7, color: -1, life: 0.3 });
-    this.burst(x, y, 10 + Math.round(26 * big), 500 + 700 * big, { color });
-    const pan = (x - CX) / 600;
-    this.sound('burst', 0.55 + 0.4 * big, 1.35 - 0.5 * big, pan, k);
+  // more: the same handful goes on, so it is not a new one.
+  celebrate(x, y, k, color, more = false) {
+    const big = clamp(Math.log2(k + 1) / 8); if (!more) this.crushes++;
+    this.tint = color; this.pulse = Math.max(this.pulse, 0.4 + 0.55 * big);
+    this.shake += 3 + 13 * big;
+    this.shock(x, y, { size: 110 + 230 * big, width: 8 + 11 * big, color, life: 0.36 + 0.15 * big });
+    if (!more) this.shock(x, y, { size: 70 + 130 * big, width: 7, color: -1, life: 0.3 });
+    this.burst(x, y, 6 + Math.round(20 * big), 500 + 700 * big, { color });
+    const pan = (x - CX) / 600; if (more) this.sound('m-step', 0.5 + 0.5 * big, 1.1 - 0.2 * big, pan, k);
+    this.sound('burst', 0.55 + 0.4 * big, 1.35 - 0.5 * big, pan, k, more);
   }
 
   // ---- one frame -----------------------------------------------------------------------
@@ -202,11 +230,12 @@ export class Sim {
   step() {
     this.events.length = 0;
     this.frame++; this.t = this.frame * DT;
-    this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT); this.jolt *= Math.exp(-7 * DT); this.touched = 0;
+    this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT); this.jolt *= Math.exp(-7 * DT); this.touched = this.hits = this.side = 0;
     let dt = DT;
     if (this.phase === 'play') this.playFrame();
     else if (this.phase === 'burst') this.burstFrame();
     else dt = this.afterFrame();
+    if (this.hits) this.events.push({ name: 'touch', gain: 1, rate: 1, pan: (0.6 * this.side) / this.hits, k: this.hits }); // how many balls hit the border
     this.updateEffects(dt);
     for (let i = 0; i < this.n; i++) { this.age[i] += dt; this.ang[i] += (this.vx[i] * dt) / Math.max(8, this.r); }
   }
@@ -216,14 +245,14 @@ export class Sim {
     this.fill = clamp(total / this.max);
     // The machine speeds up as it fills, and catches up if it falls behind.
     const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.fillTime), 0.8));
-    this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
+    this.rate = clamp(1.1 + Math.log(target / total), 0.7, this.t > this.fillTime - 2 ? 3 : 2.7) * (1 + 0.25 * this.fill);
     // Never longer than 30 seconds: past this point the balls it has grow to fit.
     if (!this.brim && (total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? LATEST : this.lastCatch))) { this.brim = this.t; this.space = this.free; this.most = Math.max(this.recipe.ballSize * 1.7, 1.25 * Math.sqrt(this.free / (total * Math.PI * 0.97))); this.sound('brim'); }
     if (this.brim) this.strain();
     // With few balls there is no pull at all, only bounces. A crowd gets a gentle
     // current, so the machine keeps finding balls and the video stays short.
-    this.lag = clamp(Math.log(target / total) - 0.25, 0, this.invite === undefined ? 1.4 : 2.4);
-    this.help = Math.max(this.lag * ramp(total, 6, 26), 0.9 * ramp(this.fill, 0.12, 0.4));
+    this.lag = clamp(1.4 * Math.log(target / total) - 0.2, 0, this.invite === undefined ? 1.4 : 2.4);
+    this.help = Math.max(this.lag * ramp(total, 6, 26), 1.3 * ramp(this.fill, 0.08, 0.35));
     if (this.frame === 8) this.kickOff();
     this.machine.update(this, DT * this.rate);
     // The last ones are out, twice as many as went in: that is one push too much.
@@ -430,6 +459,7 @@ export class Sim {
     if (this.phase !== 'play') return;
     const { x, y, vx, vy, n } = this, { bounce } = this.recipe;
     if (bounce !== null) { vx[i] *= bounce; vy[i] *= bounce; }
+    if (vn > lerp(60, 8, this.fill)) { this.hits++; this.side += nx; }
     if (vn > 140) {
       this.touch(vn, nx); this.jolt = Math.min(1, this.jolt + 1 / Math.sqrt(n));
       if (this.total < 30) this.shock(x[i] + nx * this.rad[i], y[i] + ny * this.rad[i], { size: 40, width: 7, life: 0.24, color: this.color[i] });
