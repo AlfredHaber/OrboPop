@@ -1,8 +1,10 @@
 import { CONFIG } from '../config.js';
-import { dailyRecipe, OPTIONS } from './recipe.js';
-import { Sim, FPS } from './sim.js';
-import { Scene } from './scene.js';
+import { dailyRecipe, OPTIONS, fits, captionOf } from './recipe.js';
+import { FPS } from './sim.js';
+import { makeSim, makeScene } from './video.js';
 import { makeMixer, RATE, LEVEL } from './sound.js';
+import { Director, MOMENTS, songOf } from './packs.js';
+import { loadClips, addClip, moveClip, dropClip, MOST } from './clips.js';
 import { renderVideo, whyCannotSave } from './export.js';
 import { clamp } from './util.js';
 
@@ -43,25 +45,30 @@ function keepDay() { try { localStorage.setItem('day', JSON.stringify(day)); } c
 
 const canvas = $('view');
 let slot = 0, recipe, sim, scene, playing = true, busy = false, last = 0, debt = 0;
-let audioCtx = null, mixer = null, soundOn = false;
+let audioCtx = null, mixer = null, soundOn = false, director, clips = [];
 
 function show() {
   recipe = recipeOf(slot);
   const width = canvas.clientWidth * Math.min(2, devicePixelRatio || 1);
-  sim = new Sim(recipe);
-  scene = new Scene(recipe, canvas, Math.min(0.7, Math.max(0.36, width / 1080)));
+  sim = makeSim(recipe); director = new Director(recipe, clips); prepare();
+  scene = makeScene(recipe, canvas, Math.min(0.7, Math.max(0.36, width / 1080)));
   scene.draw(sim); debt = 0; hush();
   const root = document.documentElement.style;
-  root.setProperty('--accent', recipe.colors[recipe.accent]); root.setProperty('--mid', recipe.backdrop[0]); root.setProperty('--bg', recipe.backdrop[1]);
+  // White words on a dark button, dark words on a bright one.
+  const main = recipe.colors[recipe.accent], [r, g, b] = [1, 3, 5].map((i) => parseInt(main.slice(i, i + 2), 16));
+  root.setProperty('--on', 0.299 * r + 0.587 * g + 0.114 * b < 95 ? '#ffffff' : '#0d0716');
+  root.setProperty('--accent', main); root.setProperty('--mid', recipe.backdrop[0]); root.setProperty('--bg', recipe.backdrop[1]);
   document.querySelector('meta[name=theme-color]').content = recipe.backdrop[1];
   for (const i of [0, 1]) {
     const tab = $('tab' + i), r = recipeOf(i);
     tab.setAttribute('aria-selected', String(i === slot));
     tab.querySelector('small').textContent = day.saved[i] ? 'Saved ✓' : r.label;
   }
-  drawOptions();
+  drawOptions(); drawPicked();
   setPlaying(true);
 }
+// The sounds this video needs, made the first time they are used.
+const prepare = () => mixer?.load(Director.needs(recipe), clips);
 
 // While paused nothing is calculated or drawn, so the phone can rest.
 let loop = 0, rest = 0;
@@ -85,10 +92,11 @@ function tick(now) {
   while (steps--) {
     sim.step();
     // Plays once, then waits instead of repeating all day.
-    if (sim.done) { sim = new Sim(recipe); scene.draw(sim); setPlaying(false); return; }
-    if (soundOn && mixer) for (const e of sim.events) mixer.play(e, audioCtx.currentTime + 0.02);
+    if (sim.done) { sim = makeSim(recipe); director = new Director(recipe, clips); scene.draw(sim); step(); setPlaying(false); return; }
+    const heard = director.play(sim.events, sim.frame / FPS);
+    if (soundOn && mixer) for (const e of heard) mixer.play(e, audioCtx.currentTime + 0.02);
   }
-  scene.draw(sim);
+  scene.draw(sim); step();
 }
 
 // ---- choosing ---------------------------------------------------------------------
@@ -100,6 +108,13 @@ const pressed = (b, on) => b.setAttribute('aria-pressed', String(on));
 function choose(key, value) {
   if (value === undefined) delete picks[slot][key]; else picks[slot][key] = value;
   day.saved[slot] = false; keepPicks(); keepDay(); show();
+  if (key === 'sound') { if (value === 'mine') openMine(); else hear(); }
+}
+// Choosing a sound lets you hear it at once.
+async function hear() {
+  const r = recipe; if (!soundOn) await toggleSound(); await prepare(); if (r !== recipe || !soundOn) return;
+  const d = new Director(r, clips), at = audioCtx.currentTime + 0.2;
+  for (const [name, t] of [['bounce', 0], ['burst', 0.35]]) for (const e of d.play([{ name, gain: 0.8, rate: 1, pan: 0 }], t)) mixer.play(e, at + t);
 }
 
 for (const o of OPTIONS) {
@@ -108,16 +123,40 @@ for (const o of OPTIONS) {
   $('groups').append(b);
 }
 
+// ---- what this video is made of ------------------------------------------------------
+
+let card = 'small'; // the list is open after a shuffle, otherwise only its button shows
+function drawPicked(fresh) {
+  const mine = picks[slot], list = $('pickedList');
+  $('picked').hidden = card !== 'open'; $('pickedOpen').hidden = card === 'open';
+  $('pickedTitle').textContent = day.shuffle[slot] ? 'This shuffle' : 'This video';
+  list.classList.toggle('new', !!fresh); list.textContent = '';
+  OPTIONS.filter((o) => fits(o, recipe.machine) && (!o.range || o.key in mine)).forEach((o, i) => {
+    const b = document.createElement('button'), small = document.createElement('small'); small.textContent = o.label; b.style.setProperty('--i', i);
+    b.append(small, o.key === 'sound' && recipe.sound === 'song' ? songOf(recipe.seed) : nameOf(o, recipe)); pressed(b, o.key in mine); b.onclick = () => keep(o); list.append(b);
+  });
+}
+// Keeps one thing for the next shuffles, without disturbing the video that is playing.
+function keep(o) {
+  const mine = picks[slot], now = recipe[o.key === 'colors' ? 'colorName' : o.key];
+  if (o.key in mine) delete mine[o.key]; else mine[o.key] = now;
+  keepPicks(); if (o.range || recipeOf(slot)[o.key === 'colors' ? 'colorName' : o.key] !== now) { show(); return; }
+  drawOptions(); drawPicked();
+}
+// The list steps aside for the explosion.
+function step() { const away = playing && sim.t > 1 && sim.progress > (recipe.machine === 'beads' ? 0.94 : 0.7); $('picked').classList.toggle('away', away); $('pickedOpen').classList.toggle('away', away); }
+
 let drawn = '';
 function drawOptions() {
+  if (!fits(OPTIONS.find((q) => q.key === open), recipe.machine)) open = 'machine';
   const mine = picks[slot], o = OPTIONS.find((q) => q.key === open);
   for (const b of $('groups').children) {
-    pressed(b, b.dataset.key === open); b.classList.toggle('mine', b.dataset.key in mine);
+    b.hidden = !fits(OPTIONS.find((q) => q.key === b.dataset.key), recipe.machine); pressed(b, b.dataset.key === open); b.classList.toggle('mine', b.dataset.key in mine);
     b.lastChild.textContent = nameOf(OPTIONS.find((q) => q.key === b.dataset.key), recipe);
   }
   $('reset').hidden = !Object.keys(mine).length;
-  const box = $('choices');
-  if (drawn !== open) {
+  const box = $('choices'), fresh = drawn !== open;
+  if (fresh) {
     drawn = open; box.textContent = ''; box.scrollLeft = 0;
     const add = (value, text) => { const b = document.createElement('button'); b.textContent = text; b.dataset.value = value ?? ''; b.onclick = () => choose(o.key, value); box.append(b); };
     add(undefined, 'Auto');
@@ -128,7 +167,7 @@ function drawOptions() {
       box.append(s, out);
     } else for (const [id, text] of o.choices) add(id, text);
   }
-  for (const b of box.querySelectorAll('button')) pressed(b, b.dataset.value === String(mine[open] ?? ''));
+  for (const b of box.querySelectorAll('button')) { const on = b.dataset.value === String(mine[open] ?? ''); pressed(b, on); if (on && fresh) box.scrollLeft = b.offsetLeft - box.offsetLeft - (box.clientWidth - b.offsetWidth) / 2; }
   if (o.range) { box.querySelector('input').value = mine[open] ?? 100; sayBounce(mine[open]); }
 }
 function sayBounce(v) {
@@ -150,7 +189,7 @@ async function toggleSound() {
   if (soundOn && !audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE });
     audioCtx.resume();
-    mixer = await makeMixer(audioCtx);
+    mixer = await makeMixer(audioCtx, Director.needs(recipe), clips); prepare();
   }
   if (soundOn) audioCtx.resume();
   hush();
@@ -160,7 +199,7 @@ async function toggleSound() {
 
 let file = null, stop = null, url = null;
 function panel(name) {
-  for (const id of ['making', 'ready', 'problem']) $(id).hidden = id !== name;
+  for (const id of ['making', 'ready', 'problem', 'mine']) $(id).hidden = id !== name;
   if (!$('sheet').open) $('sheet').showModal();
 }
 function progress(p) { $('bar').style.transform = `scaleX(${p})`; $('percent').textContent = `${Math.round(p * 100)}%`; }
@@ -205,6 +244,30 @@ async function save() {
   }
 }
 
+// ---- your own sounds ------------------------------------------------------------------
+
+const ICONS = { play: 'M8 5.500v13l10.500-6.500z', bin: 'M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7' };
+function icon(name, label, act) { const b = document.createElement('button'); b.setAttribute('aria-label', label); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`; b.onclick = act; return b; }
+function drawMine(note) {
+  $('mineText').textContent = note || (clips.length ? 'Choose when each one plays.' : 'Add a clip from this device, like one you downloaded from a soundboard. It stays on this device.');
+  $('clips').textContent = '';
+  for (const c of clips) {
+    const row = document.createElement('div'), title = document.createElement('span'), when = document.createElement('select'); row.className = 'clip'; title.textContent = c.title; when.setAttribute('aria-label', `When ${c.title} plays`);
+    for (const [id, text] of Object.entries(MOMENTS)) when.add(new Option(text, id, false, id === c.when));
+    when.onchange = async () => { await moveClip(c.id, when.value); await freshClips(); };
+    row.append(icon('play', `Hear ${c.title}`, async () => { if (!soundOn) await toggleSound(); await prepare(); mixer.play({ name: c.name, gain: 0.95, rate: 1, pan: 0 }, audioCtx.currentTime + 0.15); }), title, when, icon('bin', `Remove ${c.title}`, async () => { await dropClip(c.id); await freshClips(); drawMine(); }));
+    $('clips').append(row);
+  }
+}
+async function freshClips() { try { clips = await loadClips(); } catch { clips = []; } director = new Director(recipe, clips); prepare(); }
+async function openMine() { setPlaying(false); await freshClips(); drawMine(); panel('mine'); }
+$('addClip').onchange = async (e) => {
+  const files = [...e.target.files], bad = []; e.target.value = '';
+  for (const f of files) { if (clips.length >= MOST) { bad.push(`only ${MOST} sounds fit`); break; } try { await addClip(f); await freshClips(); } catch { bad.push(`${f.name} could not be opened`); } }
+  drawMine(bad.length ? `${bad.join(', ')}. Try an MP3 or WAV file.` : '');
+};
+$('mineDone').onclick = () => { $('sheet').close(); show(); hear(); };
+
 // ---- buttons ------------------------------------------------------------------------
 
 $('save').onclick = save;
@@ -214,8 +277,10 @@ $('reset').onclick = () => { picks[slot] = {}; day.saved[slot] = false; keepPick
 $('shuffle').onclick = () => {
   // Two different videos, unless this machine was chosen by hand.
   do day.shuffle[slot]++; while (!picks[slot].machine && recipeOf(slot).machine === recipeOf(1 - slot).machine);
-  day.saved[slot] = false; keepDay(); show();
+  day.saved[slot] = false; keepDay(); card = 'open'; show(); drawPicked(true);
 };
+$('pickedClose').onclick = () => { card = 'small'; drawPicked(); };
+$('pickedOpen').onclick = () => { card = 'open'; drawPicked(true); };
 for (const i of [0, 1]) $('tab' + i).onclick = () => { slot = i; show(); };
 $('cancel').onclick = () => stop?.abort();
 $('again').onclick = download;
@@ -224,7 +289,7 @@ $('share').onclick = async () => {
   try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') download(); }
 };
 $('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(`${recipe.caption} ${CONFIG.hashtags}`); $('copy').textContent = 'Caption copied'; } catch { $('copy').textContent = 'Could not copy'; }
+  try { await navigator.clipboard.writeText(`${captionOf(recipe)} ${CONFIG.hashtags}`); $('copy').textContent = 'Caption copied'; } catch { $('copy').textContent = 'Could not copy'; }
 };
 $('sheet').addEventListener('cancel', (e) => { if (busy) { e.preventDefault(); stop?.abort(); } });
 
@@ -238,7 +303,7 @@ document.addEventListener('visibilitychange', () => {
 function start() {
   loadDay(); loadPicks();
   $('date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  show();
+  show(); if (recipe.sound === 'mine') freshClips();
 }
 document.title = $('brand').textContent = CONFIG.watermark || 'Ball videos';
 start();

@@ -1,4 +1,5 @@
 import { hashSeed, makeRng } from './util.js';
+import { PACKS, PACK_IDS } from './packs.js';
 
 // A recipe is everything that makes one video different from another.
 
@@ -23,11 +24,19 @@ const MACHINES = {
   crane:    { label: 'Crane', walls: ['square', 'square', 'hex'], captions: ['It hunts the balls one by one 🎯', 'This claw machine never loses'] },
   carousel: { label: 'Carousel', walls: ['hex', 'circle'], captions: ['Three claws. One snap. Every time 🎠', 'Watch all three claws at once'] },
 };
-export const MACHINE_IDS = Object.keys(MACHINES);
+export const MACHINE_IDS = Object.keys(MACHINES); // what Auto goes through; the ones below are chosen by hand
+Object.assign(MACHINES, {
+  star:     { label: 'Star press', walls: ['circle'], captions: ['Every wedge meets in the middle ⭐', 'How long can one ball dodge this?'] },
+  roller:   { label: 'Rolling gears', walls: ['circle'], fixed: ['shape', 'bounce'], captions: ['The gears never stop rolling ⚙️', 'One tiny ball vs four gears'] },
+  beads:    { label: 'Bead dance', walls: ['circle'], fixed: ['shape', 'bounce', 'ending'], captions: ['Every ring has its own rhythm ✨', 'Watch the shape fall apart and come back'] },
+});
+const FIGURES = ['star', 'flower', 'heart', 'ninja'];
 
 // Everything that can be chosen by hand. Whatever is not chosen stays automatic.
 export const OPTIONS = [
-  { key: 'machine', label: 'Machine', choices: MACHINE_IDS.map((id) => [id, MACHINES[id].label]) },
+  { key: 'machine', label: 'Machine', choices: Object.keys(MACHINES).map((id) => [id, MACHINES[id].label]) },
+  { key: 'sound', label: 'Sound', choices: [['mine', 'My sounds'], ...PACK_IDS.map((id) => [id, PACKS[id].label])] },
+  { key: 'figure', label: 'Shape', only: 'beads', choices: [['star', 'Star'], ['flower', 'Flower'], ['heart', 'Heart'], ['ninja', 'Ninja star']] },
   { key: 'shape', label: 'Walls', choices: [['square', 'Box'], ['hex', 'Hexagon'], ['circle', 'Circle']] },
   { key: 'bounce', label: 'Bounce', range: [50, 100, 5] },
   { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
@@ -35,6 +44,8 @@ export const OPTIONS = [
   { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
   { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
 ];
+// Not every choice makes sense for every machine.
+export const fits = (o, machine) => (o.only ? o.only === machine : !MACHINES[machine].fixed?.includes(o.key));
 const BALLS = { small: 11.6, medium: 13.5, big: 17 };
 const COLOR_NAMES = ['bright', 'soft', 'deep'];
 
@@ -50,14 +61,15 @@ export function makeRecipe(seedText, machineId, picks = {}) {
   recipe.colorName = COLOR_NAMES[COLOR_SETS.indexOf(recipe.colors)];
   recipe.balls = recipe.ballSize < 13.2 ? 'small' : 'medium';
   recipe.bounce = null; // null = automatic, 1 = never loses speed, 0.8 = loses 20% at every wall
-  if (picks.shape) recipe.shape = picks.shape;
+  if (picks.shape && !info.fixed?.includes('shape')) recipe.shape = picks.shape;
   if (picks.style) recipe.style = picks.style;
   if (picks.ending) recipe.ending = picks.ending;
   if (picks.colors) { recipe.colorName = picks.colors; recipe.colors = COLOR_SETS[COLOR_NAMES.indexOf(picks.colors)]; }
   if (picks.balls) { recipe.balls = picks.balls; recipe.ballSize = BALLS[picks.balls]; }
-  if (picks.bounce) recipe.bounce = picks.bounce / 100;
+  if (picks.bounce && !info.fixed?.includes('bounce')) recipe.bounce = picks.bounce / 100;
   if (machine === 'relay') recipe.fillTime -= 2; // claws catch smaller handfuls
-  recipe.caption = `${rng.pick(info.captions)} Wait until it's completely full 💥`;
+  recipe.caption = `${rng.pick(info.captions)} ${machine === 'beads' ? 'Wait until they all land together 🤯' : "Wait until it's completely full 💥"}`;
+  recipe.figure = picks.figure || makeRng(seed ^ 0x57a5).pick(FIGURES); recipe.sound = picks.sound || 'classic';
   return recipe;
 }
 
@@ -65,5 +77,11 @@ export function makeRecipe(seedText, machineId, picks = {}) {
 export function dailyRecipe(dateKey, slot, shuffle = 0, picks = {}) {
   const [y, m, d] = dateKey.split('-').map(Number), day = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
   // Shuffling moves by three, which visits all eight machines.
-  return makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length], picks);
+  const recipe = makeRecipe(`${dateKey}/${slot}/${shuffle}`, MACHINE_IDS[(day * 2 + slot + shuffle * 3) % MACHINE_IDS.length], picks);
+  // Every shuffle also brings another sound.
+  if (shuffle && !picks.sound) recipe.sound = PACK_IDS[(day + slot * 5 + shuffle * 7) % PACK_IDS.length];
+  return recipe;
 }
+
+// The caption you can copy after saving.
+export const captionOf = (r) => `${r.caption}${r.sound === 'song' ? ' Can you guess the song? 🎵' : r.sound === 'classic' ? '' : ' Sound on 🔊'}`;

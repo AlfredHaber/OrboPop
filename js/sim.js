@@ -21,12 +21,13 @@ const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
 // keeps the first one that is caught early and multiplies well.
 function bestKick(recipe) {
   let best = 0, score = -1e9;
-  for (let kick = 0; kick < 8; kick++) {
+  const rolls = recipe.machine === 'roller', tries = rolls ? 18 : 8, long = rolls ? 2.6 : 4.5;
+  for (let kick = 0; kick < tries; kick++) {
     const S = new Sim({ ...recipe, kick }, true); let first = 0;
-    while (S.t < 4.5 && (first || S.t < 1.7 || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
+    while (S.t < long && (first || S.t < (rolls ? long : 1.7) || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
     const s = Math.min(16, S.total) - (first ? Math.max(0, first - 1.6) * 12 : 100);
     if (s > score) { score = s; best = kick; }
-    if (first && first < 1.7 && S.total >= 5) break;
+    if (first && first < (rolls ? 2 : 1.7) && S.total >= (rolls ? 2 : 5)) break;
   }
   return best;
 }
@@ -238,6 +239,7 @@ export class Sim {
 
   steer() {
     const { bounce } = this.recipe;
+    if (this.machine.gravity) return; // falling balls need no help
     if (bounce !== null && bounce >= 1) return; // never loses speed, so nothing pulls the balls either
     const { n, x, y, vx, vy } = this, cruise = lerp(SPEED, 230, Math.sqrt(this.fill)), moving = this.frame >= 8 && bounce === null;
     for (let i = 0; i < n && moving; i++) {
@@ -299,9 +301,11 @@ export class Sim {
     this.lucky = chosen && this.help > 0;
     const drag = chosen ? 1 : Math.exp(-(bounds === 'screen' ? 1.4 : 2.5 * ramp(this.fill, 0.15, 0.9)) * dt);
     this.spring = chosen ? 1 : lerp(1, 0.4, ramp(this.fill, 0.08, 0.5)); // 1 = perfect bounce
+    const fall = bounds === 'ring' && this.phase === 'play' ? (this.machine.gravity || 0) * dt : 0;
+    if (fall) this.spring = n < 4 ? 0.6 : lerp(0.84, 0.3, ramp(this.fill, 0.02, 0.3)); // the first ball settles, so the gears reach it soon
     let rmax = 1;
     for (let i = 0; i < n; i++) {
-      vx[i] *= drag; vy[i] *= drag;
+      vx[i] *= drag; vy[i] *= drag; if (fall) vy[i] += fall;
       const sp = vx[i] * vx[i] + vy[i] * vy[i];
       if (sp > 4.4e6) { const k = 2100 / Math.sqrt(sp); vx[i] *= k; vy[i] *= k; }
       x[i] += vx[i] * dt; y[i] += vy[i] * dt;

@@ -9,6 +9,8 @@ import { CX, CY, R } from './sim.js';
 //   want(S,x,y)   [vx, vy, strength] gentle current, only used for crowds
 //   parts()       every arm, rod and plate; used for both drawing and collisions
 //   gears         [x, y, radius, teeth, angle]
+//   gravity       optional: how hard the balls fall during the round
+//   teeth         optional: the wall is a big gear wheel with this many teeth
 //   rest / jam    parked pose, and struggling once the circle is full
 
 const T = 27; // arm thickness
@@ -453,5 +455,130 @@ class Carousel extends Machine {
   colliders() { return [{ ax: CX, ay: CY, bx: CX, by: CY, r: 116 }, ...super.colliders()]; }
 }
 
-const KINDS = { bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
+// ---- 9. Star press: steel wedges shoot in from every side and close into one solid block -----------------------------
+
+class Star extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.rim = S.shape.rim; this.round = S.shape.kind === 'circle';
+    this.count = { circle: 5, hex: 6, square: 4 }[S.shape.kind]; this.D = { circle: 172, hex: 176, square: 158 }[S.shape.kind];
+    this.half = this.D * Math.tan(Math.PI / this.count) - 3;
+    this.base = this.round ? -Math.PI / 2 + S.rng.pick([0, Math.PI / 5]) : 0;
+    // Parked, the backs of the wedges almost touch the wall.
+    this.out = (this.round ? Math.sqrt(464 ** 2 - this.half ** 2) : this.rim(0) - 9) - this.D; this.near = 104;
+    this.from = this.next = this.base; this.turn = 1; this.way = S.rng.sign(); this.start = [CX, CY];
+    this.chambers = [new Chamber({ cx: CX, cy: CY, room: 150, closeTime: 0.36, crushTime: 0.24, openTime: 0.36, inside: (x, y) => Math.hypot(x - CX, y - CY) < this.D + (S.shape.kind === 'square' ? 150 : 92),
+      press: (d) => [1 - 0.72 * d, 1 - 0.72 * d], aim: () => ({ dir: null, speed: 1000 }) })];
+  }
+  get parked() { return super.parked && this.turn >= 1; }
+  update(S, dt) {
+    const c = this.chambers[0], was = c.state; c.update(S, dt);
+    if (was === 'crush' && c.state === 'reopen') { S.shake += 5; S.sound('thud', 0.5, 0.9); }
+    // On a round wall the whole press turns while it opens.
+    if (this.round && was === 'crush' && c.state === 'reopen' && !S.halt) { this.from = this.base; this.next = this.base + this.way * S.rng.range(0.35, 0.9); this.turn = 0; S.sound('servo', 0.3, 0.8); }
+    if (this.turn < 1) { this.turn = Math.min(1, this.turn + dt / 0.42); this.base = lerp(this.from, this.next, smooth(this.turn)); }
+    if (this.turn >= 1 && c.ready(S, 0.5, 0.6)) c.close(S);
+  }
+  aimAt() { return [CX, CY]; }
+  want(S, x, y, i) {
+    const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return go(x, y, CX + (x - CX) * 2, CY + (y - CY) * 2, 220, 1);
+    return c.state === 'open' || c.state === 'close' ? go(x, y, CX, CY, this.count === 4 ? 860 : 560, (this.count === 4 ? 4 : 2.6) * (1 - 0.6 * S.fill)) : null;
+  }
+  jam(S, u) { super.jam(S, u); this.chambers[0].q = this.shiver * 0.12; }
+  wedges() {
+    const c = this.chambers[0], s = c.q <= 1 ? lerp(this.out, this.near, c.q) : lerp(this.near, 3, Math.min(1, (c.q - 1) / 0.62));
+    return Array.from({ length: this.count }, (_, i) => {
+      const a = this.base + (i * TAU) / this.count, ca = Math.cos(a), sa = Math.sin(a), at = (x, y) => [CX + ca * x - sa * y, CY + sa * x + ca * y];
+      return { a, at, s, solid: c.ghost <= 0 };
+    });
+  }
+  parts() {
+    const { D, half } = this, out = [];
+    for (const { a, at, s, solid } of this.wedges()) {
+      const rim = this.rim(a);
+      out.push({ kind: 'rod', w: 30, pts: [at(s + D - 6, 0), at(rim + 60, 0)] }, { kind: 'rod', w: 74, pts: [at(rim + 30, 0), at(rim + 760, 0)] }, { kind: 'rod', w: 92, pts: [at(rim + 30, 0), at(rim + 66, 0)] });
+      out.push({ kind: 'plate', w: T, solid, pts: [at(s, 0), at(s + D, -half), at(s + D, half)], bolts: [at(s + D * 0.82, -half * 0.62), at(s + D * 0.82, half * 0.62), at(s + D * 0.42, 0)] });
+    }
+    return out;
+  }
+  // Each wedge as a rounded triangle with a filled middle.
+  colliders() {
+    const { D, half } = this, side = Math.hypot(D, half), ri = (D * half) / (half + side), mid = D - ri, r = 13, k = (ri - r) / ri, out = [];
+    for (const { at, s, solid } of this.wedges()) {
+      if (!solid) continue;
+      const [p, q, w] = [[0, 0], [D, -half], [D, half]].map(([x, y]) => at(s + mid + (x - mid) * k, y * k)), m = at(s + mid, 0);
+      for (const [u, v, g] of [[p, q, r], [q, w, r], [w, p, r], [m, m, ri - 6]]) out.push({ ax: u[0], ay: u[1], bx: v[0], by: v[1], r: g });
+    }
+    return out;
+  }
+}
+
+// ---- 10. Rolling gears: a train of gears rolls round inside one giant gear. The balls fall and pile up -----------------
+
+const RING_TEETH = 80;
+
+class Roller extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.gravity = 1150; this.teeth = RING_TEETH; this.dir = S.rng.sign(); this.th = Math.PI / 2 - this.dir * S.rng.range(2.3, 2.7); this.hot = 0; this.nip = []; this.count = 0; this.start = [CX, CY - 60];
+    const pitch = R + 10, unit = pitch / RING_TEETH; let off = 0, last = null;
+    this.train = [22, 17, 13, 10].map((z) => {
+      const r = z * unit, d = pitch - r;
+      if (last) off += Math.acos(clamp((d * d + last.d * last.d - (r + last.r + 30) ** 2) / (2 * d * last.d), -1, 1));
+      last = { z, r, d, off }; return last;
+    });
+  }
+  get heat() { return this.hot; }
+  get parked() { return !this.nip.length; }
+  // Rolling without slipping: the teeth always fit into the teeth of the wall.
+  place(g) { const a = this.th - this.dir * g.off; return [CX + Math.cos(a) * g.d, CY + Math.sin(a) * g.d, (-a * (RING_TEETH - g.z)) / g.z + Math.PI / g.z, a]; }
+  update(S, dt) {
+    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1.7, S.halt ? 0.7 : 1.45, 0.05); this.th += this.dir * this.speed * dt;
+    const b = S.r, out = [];
+    this.train.forEach((g, k) => {
+      const [x, y] = this.place(g), reach = g.r + 10 + b; let took = 0;
+      // Pinched: touching the gear and the wall at the same time.
+      if (!S.halt) for (let i = S.n - 1; i >= 0 && took < 16; i--) {
+        if (S.age[i] < 0.3) continue;
+        const dx = S.x[i] - x, dy = S.y[i] - y; if (dx * dx + dy * dy > (reach + 5) ** 2) continue;
+        const px = S.x[i] - CX, py = S.y[i] - CY, d = Math.hypot(px, py); if (d < R - b * 2.3) continue;
+        this.nip.push({ x: S.x[i], y: S.y[i], ux: px / d, uy: py / d, d, k, c: S.color[i], s: S.size[i], a: 0, t: 0 }); S.remove(i); took++;
+      }
+      if (took) { this.hot = Math.min(1, this.hot + 0.1 * took); S.sound('crunch', 0.22 + 0.03 * took, 1.5 - 0.4 * S.fill + S.rng.f() * 0.3, (x - CX) / 600); S.shake += 1.5; }
+    });
+    // A ball that sinks into the notch between two gears is thrown out by their teeth.
+    if (S.fill < 0.3) for (let i = 0; i < S.n; i++) {
+      let touch = 0; for (const g of this.train) { const [x, y] = this.place(g); if (Math.hypot(S.x[i] - x, S.y[i] - y) < g.r + 34 + b) touch++; }
+      const px = CX - S.x[i], py = CY - S.y[i], d = Math.hypot(px, py); if (touch < 2 || d > R - b * 2.3 || d < 1) continue;
+      const q = S.rng.range(-0.5, 0.5), v = S.rng.range(520, 760), ux = px / d, uy = py / d;
+      // On top of the speed at which the gears themselves travel, or they would catch it again.
+      const w = this.dir * this.speed * (S.rate || 1) * d; S.vx[i] = (ux * Math.cos(q) - uy * Math.sin(q)) * v + uy * w; S.vy[i] = (uy * Math.cos(q) + ux * Math.sin(q)) * v - ux * w; if (S.n < 30) { S.sound('bounce', 0.4, 0.8); S.burst(S.x[i], S.y[i], 4, 380, { color: -1, size: 4 }); }
+    }
+    // The gear rolls over them; when it has passed there are two of each.
+    for (const it of this.nip) {
+      const g = this.train[it.k], [x, y, , a] = this.place(g); it.t += dt; it.d += (R - 7 - it.d) * 0.3; it.x = CX + it.ux * it.d; it.y = CY + it.uy * it.d;
+      const px = CX + it.ux * (R - 1.4 * b), py = CY + it.uy * (R - 1.4 * b), past = (Math.cos(a) * it.uy - Math.sin(a) * it.ux) * this.dir < 0;
+      it.out = past && it.t > 0.08 && Math.hypot(px - x, py - y) > g.r + 12 + b;
+      if (it.out) out.push(it);
+    }
+    this.nip = this.nip.filter((it) => !it.out);
+    S.batches = this.nip.length ? [{ items: this.nip, cx: CX, cy: CY, sx: 1, sy: 1, axis: 0, heat: 0.7 }] : [];
+    if (out.length) {
+      const len = S.recipe.colors.length, c = Math.floor(S.recipe.firstColor + 3 + S.t * 1.7 + out[0].k * 3) % len, extra = S.room(out.length) - out.length;
+      out.forEach((it, i) => { for (const s of i < extra ? [-1, 1] : [1]) {
+        const v = S.rng.range(420, 900), q = s * S.rng.range(0.15, 0.75), nx = -it.ux * Math.cos(q) + it.uy * Math.sin(q), ny = -it.uy * Math.cos(q) - it.ux * Math.sin(q);
+        S.add(CX + it.ux * (R - 1.4 * b) - it.uy * s * b * 0.9, CY + it.uy * (R - 1.4 * b) + it.ux * s * b * 0.9, nx * v, ny * v, c);
+      } });
+      const it = out[0], x = CX + it.ux * R, y = CY + it.uy * R; this.count += out.length;
+      S.burst(x, y, Math.min(8, out.length + 2), 620, { color: c });
+      if (S.n < 60 || this.count > 20 + 70 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('burst', 0.5, 1.25 - 0.35 * S.fill, it.ux * 0.7); S.sound('chime', 0.25, 2 ** ([0, 2, 4, 7, 9][S.crushes % 5] / 12), it.ux * 0.7); }
+      S.sound('pop', 0.35, 0.8 + S.rng.f() * 0.6, it.ux * 0.7);
+    }
+  }
+  jam(S, u) { this.shiver = Math.sin(S.t * 47) * (0.002 + 0.006 * u); this.hot = u; }
+  get gears() { this.th += this.shiver; const out = this.train.map((g) => { const [x, y, a] = this.place(g); return [x, y, g.r, g.z, a, 10]; }); this.th -= this.shiver; return out; }
+  set gears(v) { /* the train computes its own */ }
+  colliders() { return this.train.map((g) => { const [x, y] = this.place(g); return { ax: x, ay: y, bx: x, by: y, r: g.r + 9 }; }); }
+  parts() { const p = this.train.map((g) => this.place(g)); return [{ kind: 'rod', w: 20, pts: p.map(([x, y]) => [x, y]) }]; }
+}
+
+const KINDS = { star: Star, roller: Roller,  bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
 export const createMachine = (recipe, S) => new KINDS[recipe.machine](recipe, S);

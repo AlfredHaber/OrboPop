@@ -1,5 +1,7 @@
-import { Sim, W, H, FPS } from './sim.js';
-import { Scene } from './scene.js';
+import { W, H, FPS } from './sim.js';
+import { makeSim, makeScene } from './video.js';
+import { Director } from './packs.js';
+import { loadClips } from './clips.js';
 import { renderSoundtrack, RATE } from './sound.js';
 import { writeMp4 } from './mp4.js';
 import { makeCanvas } from './util.js';
@@ -33,7 +35,8 @@ const pause = () => new Promise((r) => { const m = new MessageChannel(); m.port1
 // perfectly smooth even if the phone is slow.
 export async function renderVideo(recipe, { onProgress = () => {}, signal } = {}) {
   const config = await pickVideoConfig();
-  const sim = new Sim(recipe), canvas = makeCanvas(W, H), scene = new Scene(recipe, canvas, 1);
+  const sim = makeSim(recipe), canvas = makeCanvas(W, H), scene = makeScene(recipe, canvas, 1);
+  const clips = recipe.sound === 'mine' ? await loadClips() : [], director = new Director(recipe, clips);
   const video = [], audio = [], events = [];
   let videoConfig, colorSpace, audioConfig, failure = null;
 
@@ -51,7 +54,7 @@ export async function renderVideo(recipe, { onProgress = () => {}, signal } = {}
     for (let i = 0; ; i++) {
       if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
       if (failure) throw failure;
-      if (i) { sim.step(); if (sim.done) break; for (const e of sim.events) events.push({ ...e, t: i / FPS }); }
+      if (i) { sim.step(); if (sim.done) break; for (const e of director.play(sim.events, i / FPS)) events.push({ ...e, t: i / FPS }); }
       frames++;
       scene.draw(sim);
       const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
@@ -64,7 +67,7 @@ export async function renderVideo(recipe, { onProgress = () => {}, signal } = {}
     await venc.flush();
     if (failure) throw failure;
 
-    const sound = await renderSoundtrack(events, frames / FPS);
+    const sound = await renderSoundtrack(events, frames / FPS, Director.needs(recipe), clips);
     onProgress(0.97);
     aenc = new AudioEncoder({
       output(chunk, meta) {

@@ -197,7 +197,9 @@ export class Scene {
     for (const p of arms) this.shadow(p);
     for (const p of arms) this.bar(p, heat);
     for (const p of arms) { const at = p.hinge || p.pts[0]; this.bolt(at[0], at[1], p.w * (p.hinge ? 0.72 : 0.5)); if (p.tip) this.bolt(...p.pts[1], p.w * 0.45); }
-    for (const g of m.gears || []) this.gear(...g, heat);
+    const plates = parts.filter((p) => p.kind === 'plate');
+    for (const p of plates) this.plate(p, heat, true);
+    for (const [x, y, r, teeth, a, tall] of m.gears || []) this.gear(x, y, r, teeth, a, heat, tall);
     c.restore();
   }
 
@@ -251,9 +253,31 @@ export class Scene {
     c.beginPath(); for (let i = 0; i < 6; i++) c.lineTo(x + Math.cos((i / 6) * TAU) * r * 0.52, y + Math.sin((i / 6) * TAU) * r * 0.52); c.closePath(); c.fillStyle = s.edge; c.globalAlpha *= 0.65; c.fill(); c.globalAlpha /= 0.65;
   }
 
-  gearPath(r, teeth) {
+  // A solid steel wedge.
+  plate(p, heat, cast) {
+    const { c, style: s } = this, [a, b, d] = p.pts, mid = [(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3];
+    const tri = (k, dx = 0, dy = 0) => { c.beginPath(); for (const [x, y] of p.pts) c.lineTo(mid[0] + (x - mid[0]) * k + dx, mid[1] + (y - mid[1]) * k + dy); c.closePath(); };
+    c.save(); c.lineJoin = 'round';
+    if (cast) { tri(1, 6, 10); c.fillStyle = c.strokeStyle = 'rgba(0,0,0,.42)'; c.lineWidth = 6; c.fill(); c.stroke(); }
+    if (s.alpha) c.globalAlpha *= s.alpha + 0.2;
+    if (s.glow) { c.globalCompositeOperation = 'lighter'; tri(1); c.lineWidth = 22; c.strokeStyle = fade(s.glow, 0.2 + 0.25 * heat); c.stroke(); c.globalCompositeOperation = 'source-over'; }
+    const g = c.createLinearGradient(mid[0] - 90, mid[1] - 110, mid[0] + 90, mid[1] + 110); g.addColorStop(0, s.lit); g.addColorStop(0.5, s.body); g.addColorStop(1, mix(s.body, '#000000', 0.4));
+    tri(0.97); c.fillStyle = g; c.fill(); c.lineWidth = 7; c.strokeStyle = s.edge; c.stroke();
+    tri(0.72); c.fillStyle = mix(s.body, '#000000', 0.22); c.fill(); c.lineWidth = 3; c.strokeStyle = s.edge; c.stroke();
+    tri(0.72, 1.5, 2); c.lineWidth = 2; c.strokeStyle = s.shine; c.globalAlpha *= 0.35; c.stroke(); c.globalAlpha /= 0.35;
+    if (s.grain) { c.globalAlpha *= s.grain; tri(0.97); c.fillStyle = this.grain; c.fill(); c.globalAlpha /= s.grain; }
+    tri(0.93, -1, -1.5); c.lineWidth = 2.5; c.strokeStyle = s.shine; c.globalAlpha *= 0.6; c.stroke(); c.globalAlpha /= 0.6;
+    if (heat > 0.03) {
+      const h = c.createRadialGradient(a[0], a[1], 0, a[0], a[1], 170); h.addColorStop(0, `rgba(255,240,205,${0.9 * heat})`); h.addColorStop(0.3, fade(s.glow || '#ff6a1c', 0.7 * heat)); h.addColorStop(1, fade(s.glow || '#ff6a1c', 0));
+      c.globalCompositeOperation = 'lighter'; tri(0.97); c.fillStyle = h; c.fill(); c.globalCompositeOperation = 'source-over';
+    }
+    for (const [x, y] of p.bolts || []) this.bolt(x, y, 9);
+    c.restore();
+  }
+
+  gearPath(r, teeth, tall) {
     const key = `${r}/${teeth}`; if (this.gearCache.has(key)) return this.gearCache.get(key);
-    const p = new Path2D(), d = TAU / teeth, out = r * 1.09, root = r * 0.93;
+    const p = new Path2D(), d = TAU / teeth, out = tall ? r + tall : r * 1.09, root = tall ? r - tall : r * 0.93;
     for (let i = 0; i < teeth; i++) for (const [f, q] of [[-0.3, root], [-0.19, out], [0.19, out], [0.3, root]]) p.lineTo(Math.cos((i + f) * d) * q, Math.sin((i + f) * d) * q);
     p.closePath();
     // Round windows between the hub and the teeth.
@@ -261,8 +285,8 @@ export class Scene {
     for (let i = 0; i < holes; i++) { const a = (i / holes) * TAU, x = Math.cos(a) * r * 0.56, y = Math.sin(a) * r * 0.56; p.moveTo(x + r * 0.16, y); p.arc(x, y, r * 0.16, 0, TAU); }
     this.gearCache.set(key, p); return p;
   }
-  gear(x, y, r, teeth, a, heat) {
-    const { c, style: s } = this, path = this.gearPath(r, teeth);
+  gear(x, y, r, teeth, a, heat, tall) {
+    const { c, style: s } = this, path = this.gearPath(r, teeth, tall);
     c.save(); if (s.alpha) c.globalAlpha *= 0.85; c.translate(x, y);
     c.save(); c.translate(6, 9); c.rotate(a); c.fillStyle = 'rgba(0,0,0,.45)'; c.fill(path, 'evenodd'); c.restore();
     c.rotate(a);
@@ -280,7 +304,7 @@ export class Scene {
 
   debris(S) {
     const { c } = this;
-    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
+    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (d.part.kind === 'plate') this.plate(d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
   }
 
   // ---- ring, light and explosions ------------------------------------------------------
@@ -291,13 +315,39 @@ export class Scene {
     const { c } = this; c.save(); c.beginPath(); c.rect(-200, -200, W + 400, H + 400); c.rect(CX - g.half, g.y - 160, 2 * g.half, 320); c.clip('evenodd'); this.wall(S); c.restore();
     for (const s of [-1, 1]) { const x = s * g.half, y = CY + this.shape.floor(x); c.lineCap = 'round'; c.beginPath(); c.moveTo(CX + x, y - 13); c.lineTo(CX + x, y + 19); c.lineWidth = 15; c.strokeStyle = '#fff'; c.stroke(); }
   }
+  // A wall with teeth on the inside, like one giant gear. Drawn once and then
+  // reused: only the coloured light on its teeth changes.
+  toothed(S, teeth) {
+    const { c, style: s } = this, far = R + 50, half = far + 14;
+    const layer = (draw) => { const cv = makeCanvas(2 * half * this.scale, 2 * half * this.scale), x = cv.getContext('2d'); x.scale(this.scale, this.scale); x.translate(half, half); draw(x); return cv; };
+    if (!this.rack) {
+      const d = TAU / teeth, inner = this.teeth = new Path2D();
+      for (let i = 0; i < teeth; i++) for (const [f, q] of [[-0.3, R + 21], [-0.17, R], [0.17, R], [0.3, R + 21]]) inner.lineTo(Math.cos((i + f) * d) * q, Math.sin((i + f) * d) * q);
+      inner.closePath(); const band = new Path2D(inner); band.moveTo(far, 0); band.arc(0, 0, far, 0, TAU); this.lit = new Map();
+      this.rack = layer((x) => {
+        if (s.alpha) x.globalAlpha = 0.85;
+        if (s.glow) { x.lineWidth = 16; x.strokeStyle = fade(s.glow, 0.25); x.stroke(inner); }
+        const g = x.createLinearGradient(-far * 0.7, -far * 0.7, far * 0.7, far * 0.7); g.addColorStop(0, s.lit); g.addColorStop(0.45, s.body); g.addColorStop(1, mix(s.body, '#000000', 0.35));
+        x.fillStyle = g; x.fill(band, 'evenodd'); if (s.grain) { x.globalAlpha *= s.grain; x.fillStyle = this.grain; x.fill(band, 'evenodd'); x.globalAlpha /= s.grain; }
+        x.lineWidth = 3; x.strokeStyle = s.edge; x.stroke(band);
+        x.beginPath(); x.arc(0, 0, R + 36, 0, TAU); x.lineWidth = 2.5; x.strokeStyle = s.shine; x.globalAlpha *= 0.35; x.stroke();
+      });
+    }
+    const light = (col) => { if (!this.lit.has(col)) { if (this.lit.size > 2) this.lit.delete(this.lit.keys().next().value); this.lit.set(col, layer((x) => { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = col; x.stroke(this.teeth); })); } return this.lit.get(col); };
+    c.save(); c.translate(CX, CY);
+    if (S.ring < 1) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R + 90, -Math.PI / 2 - Math.PI * S.ring, -Math.PI / 2 + Math.PI * S.ring); c.closePath(); c.clip(); }
+    const put = (cv, a) => { c.globalAlpha = a; c.drawImage(cv, -half, -half, 2 * half, 2 * half); };
+    put(this.rack, 1); c.globalCompositeOperation = 'lighter';
+    const hot = Math.min(1, S.tension * 1.5); if (hot > 0) put(light('#ff3216'), hot); if (hot < 1) put(light(this.col(S.tint)), (0.25 + 0.6 * S.pulse) * (1 - hot));
+    c.restore();
+  }
   wall(S) {
-    const { c } = this, t = S.tension, tint = this.col(S.tint);
+    const { c } = this, t = S.tension, tint = this.col(S.tint), { teeth } = S.machine; if (teeth) this.toothed(S, teeth);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
     const arc = (w, style) => { this.trace(S.ring, 3); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
     c.lineCap = 'butt'; c.lineJoin = 'miter'; c.globalCompositeOperation = 'lighter';
     arc(30, fade(t > 0 ? '#ff3a18' : tint, 0.08 + 0.3 * S.pulse + 0.34 * t));
-    c.globalCompositeOperation = 'source-over'; arc(6 + 3 * S.pulse + 3 * t, col);
+    c.globalCompositeOperation = 'source-over'; if (!teeth) arc(6 + 3 * S.pulse + 3 * t, col);
     if (t > 0.15) {
       const k = ramp(t, 0.15, 1); c.save(); c.translate(CX, CY); c.lineJoin = c.lineCap = 'round';
       this.cracks.forEach((pts, i) => {
@@ -355,24 +405,14 @@ export class Scene {
     c.globalCompositeOperation = 'source-over'; c.beginPath(); c.arc(0, 0, 66 * k, 0, TAU); c.fillStyle = '#000'; c.fill(); c.lineWidth = 7; c.strokeStyle = '#fff'; c.stroke(); c.restore();
   }
 
-  // Small, soft, and curved against the ring: cropping it off would cut the
-  // circle. A second, almost invisible copy sits over the balls.
+  // Soft, curved, at the top inside the arena and over the balls: it cannot be
+  // cropped off without cutting the video, and it does not get in the way.
   watermark() {
-    const { c } = this, name = CONFIG.watermark.trim(); if (!name) return;
-    const arc = (r, px, alpha, bottom, space) => {
-      c.save(); c.translate(CX, CY); c.font = `700 ${px}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.globalAlpha = alpha; c.fillStyle = '#fff';
-      const chars = [...name], w = chars.map((ch) => c.measureText(ch).width + space); let at = -w.reduce((a, b) => a + b, 0) / 2;
-      chars.forEach((ch, i) => { const a = (at + w[i] / 2) / r; at += w[i]; c.save(); c.rotate(bottom ? -a : a); c.translate(0, bottom ? r : -r); c.fillText(ch, 0, 0); c.restore(); });
-      c.restore();
-    };
-    if (this.shape.kind === 'circle') arc(R + 44, 36, CONFIG.watermarkOpacity, true, 4);
-    else {
-      c.font = `700 36px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.globalAlpha = CONFIG.watermarkOpacity; c.fillStyle = '#fff';
-      if ('letterSpacing' in c) c.letterSpacing = '4px';
-      c.fillText(name, CX, CY + this.shape.rim(Math.PI / 2) + 44); c.globalAlpha = 1;
-      if ('letterSpacing' in c) c.letterSpacing = '0px';
-    }
-    arc(R * 0.72, 58, CONFIG.watermarkOpacity * 0.12, false, 14);
+    const { c } = this, name = CONFIG.watermark.trim(), px = 58, r = R * 0.72; if (!name) return;
+    c.save(); c.translate(CX, CY); c.font = `700 ${px}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.globalAlpha = CONFIG.watermarkOpacity; c.fillStyle = '#fff';
+    const chars = [...name], w = chars.map((ch) => c.measureText(ch).width + 14); let at = -w.reduce((a, b) => a + b, 0) / 2;
+    chars.forEach((ch, i) => { const a = (at + w[i] / 2) / r; at += w[i]; c.save(); c.rotate(a); c.translate(0, -r); c.fillText(ch, 0, 0); c.restore(); });
+    c.restore();
   }
 
   // Soft glow: shrink the picture, keep only its bright parts, add it back blurred.

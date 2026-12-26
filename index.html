@@ -34,6 +34,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.8l9.8-6.8a1 1 0 0 0 0-1.6L9.6 4.4C8.900 3.900 8 4.400 8 5.200z"/></svg>
         </span>
       </button>
+      <section id="picked" class="picked" aria-label="What was picked" hidden>
+        <header><h2 id="pickedTitle">This shuffle</h2><p>Tap what you like to keep it</p>
+          <button id="pickedClose" aria-label="Hide the list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+        <div id="pickedList" class="list"></div>
+      </section>
+      <button id="pickedOpen" class="pickedOpen">What's in this video</button>
     </main>
 
     <section class="controls" aria-label="Controls">
@@ -74,6 +80,13 @@
       <button id="again" class="plain">Download</button>
       <button id="copy" class="plain">Copy caption</button>
       <button id="close" class="plain">Done</button>
+    </div>
+    <div id="mine" hidden>
+      <h2>My sounds</h2>
+      <p id="mineText"></p>
+      <div id="clips" class="clips"></div>
+      <label class="save add">Add a sound<input id="addClip" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" multiple></label>
+      <button id="mineDone" class="plain">Done</button>
     </div>
     <div id="problem" hidden>
       <h2>The video was not saved</h2>
