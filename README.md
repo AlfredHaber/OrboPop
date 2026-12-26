@@ -7,9 +7,9 @@ full it crushes one more time, and the moment those balls double, everything exp
 Sometimes the machine breaks, sometimes it just keeps working while the balls fly.
 
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
-- 10 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears), plus the bead dance: a thousand beads that all land together
-- 3 arenas (box, hexagon, circle), 5 metal styles, 7 endings (three with a creature: monster, octopus, snake)
-- Choose the machine, sounds, walls, a steady or shaky border, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
+- 11 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears, oval gear), plus the bead dance: a thousand beads that all land together
+- 3 arenas (box, hexagon, circle), 5 metal styles, 8 endings (shatter breaks all the steel to pieces, three with a creature: monster, octopus, snake)
+- Choose the machine, sounds, walls, a thin line or a steel gear ring as border, a steady or shaky one, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
 - After a shuffle you see what was picked, and tap what you want to keep for the next one
 - Four sounds, each with its own on/off switch, samples, volume and your own files: background, pop, border and explosion
 - The number caught is different every time, and it always comes out doubled
@@ -53,7 +53,7 @@ Tap **Sounds**. Every sound has its own card, and tapping a sample plays it.
 | Sound | When you hear it | Samples |
 | --- | --- | --- |
 | Background sound | Always, in time with every move of the machine. Real recordings. On Auto each machine has its own | hydraulic press, air press, punch press, gear machine |
-| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, glass ting, classic, 7 instruments, guess the song, song storm |
+| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, glass ting, classic, pop melody (every ball plays the next note), 7 instruments, guess the song, song storm |
 | Border sound | Every time a ball touches the border | soft tap, glass ticks (every single touch is heard), and most of the pop sounds |
 | Explosion sound | The ending | big boom, deep bass, fireworks, sparkle |
 
@@ -87,7 +87,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | --- | --- |
 | `config.js` | Watermark and hashtags |
 | `js/recipe.js` | Picks each day's machine, style, colours and ending, and lists what can be chosen |
-| `js/machines.js` | The 10 machines |
+| `js/machines.js` | The 11 machines |
 | `js/beads.js` | The bead dance |
 | `js/shape.js` | The walls: box, hexagon, circle |
 | `js/sim.js` | Ball physics, timing, explosions |

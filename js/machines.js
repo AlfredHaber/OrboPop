@@ -11,6 +11,7 @@ import { CX, CY, R, LAST_BITE } from './sim.js';
 //   gears         [x, y, radius, teeth, angle]
 //   gravity       optional: how hard the balls fall during the round
 //   teeth         optional: the wall is a big gear wheel with this many teeth
+//   cog           optional: one oval gear, see Oval
 //   rest          parked pose
 //   strain(S,u)   trembling while it works against a full arena
 
@@ -547,7 +548,7 @@ const RING_TEETH = 80;
 
 class Roller extends Machine {
   constructor(recipe, S) {
-    super(recipe); this.gravity = 1150; this.teeth = RING_TEETH; this.dir = S.rng.sign(); this.th = Math.PI / 2 - this.dir * S.rng.range(2.3, 2.7); this.hot = 0; this.nip = []; this.count = 0; this.start = [CX, CY - 60]; this.home = this.th;
+    super(recipe); this.gravity = 1150; this.teeth = RING_TEETH; this.pace = 1.7; this.handful = 6; this.dir = S.rng.sign(); this.th = Math.PI / 2 - this.dir * S.rng.range(2.3, 2.7); this.hot = 0; this.nip = []; this.count = 0; this.start = [CX, CY - 60]; this.home = this.th;
     const pitch = R + 10, unit = pitch / RING_TEETH; let off = 0, last = null;
     this.train = [22, 17, 13, 10].map((z) => {
       const r = z * unit, d = pitch - r;
@@ -562,21 +563,21 @@ class Roller extends Machine {
   // Rolling without slipping: the teeth always fit into the teeth of the wall.
   place(g) { const a = this.th - this.dir * g.off; return [CX + Math.cos(a) * g.d, CY + Math.sin(a) * g.d, (-a * (RING_TEETH - g.z)) / g.z + Math.PI / g.z, a]; }
   update(S, dt) {
-    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1.7, 1.45 + 1.1 * S.strength, 0.05); if (S.phase === 'after') this.roll(S); else this.th += this.dir * this.speed * dt;
-    const b = S.r, out = [], most = S.closing ? 0 : !S.brim || S.strength > 0.6 ? 6 : 1; if (S.brim && S.t - S.brim > 0.95) S.bite(); // the pile needs a moment to rise to the top
+    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? this.pace, this.pace - 0.25 + 1.1 * S.strength, 0.05); if (S.phase === 'after') this.roll(S); else this.th += this.dir * this.speed * dt;
+    const b = S.r, out = [], most = S.closing ? 0 : !S.brim || S.strength > 0.6 ? this.handful : 1; if (S.brim && S.t - S.brim > 0.95) S.bite(); // the pile needs a moment to rise to the top
     this.train.forEach((g, k) => {
-      const [x, y] = this.place(g), reach = g.r + 10 + b; let took = 0;
+      const [x] = this.place(g); let took = 0;
       // Pinched: touching the gear and the wall at the same time.
       for (let i = S.n - 1; i >= 0 && took < most; i--) {
         if (S.age[i] < 0.3 || S.dead[i] || S.z[i] > 0) continue;
-        const dx = S.x[i] - x, dy = S.y[i] - y; if (dx * dx + dy * dy > (reach + 5) ** 2) continue;
+        if (this.gapTo(g, S.x[i], S.y[i]) > b + 5) continue;
         const px = S.x[i] - CX, py = S.y[i] - CY, d = Math.hypot(px, py); if (d < R - b * 2.3) continue;
         this.nip.push({ x: S.x[i], y: S.y[i], ux: px / d, uy: py / d, d, k, c: S.color[i], s: S.size[i], a: 0, t: 0 }); S.remove(i); took++;
       }
       if (took) { this.hot = Math.min(1, this.hot + 0.1 * took); S.sound('m-grind', 0.45 + 0.06 * took, 1.5 - 0.4 * S.fill + S.rng.f() * 0.3, (x - CX) / 600); S.shake += 1.5; }
     });
     // A ball that sinks into the notch between two gears is thrown out by their teeth.
-    if (S.fill < 0.3) for (let i = 0; i < S.n; i++) {
+    if (this.train.length > 1 && S.fill < 0.3) for (let i = 0; i < S.n; i++) {
       let touch = 0; for (const g of this.train) { const [x, y] = this.place(g); if (Math.hypot(S.x[i] - x, S.y[i] - y) < g.r + 34 + b) touch++; }
       const px = CX - S.x[i], py = CY - S.y[i], d = Math.hypot(px, py); if (touch < 2 || d > R - b * 2.3 || d < 1) continue;
       const q = S.rng.range(-0.5, 0.5), v = S.rng.range(520, 760), ux = px / d, uy = py / d;
@@ -585,9 +586,9 @@ class Roller extends Machine {
     }
     // The gear rolls over them; when it has passed there are two of each.
     for (const it of this.nip) {
-      const g = this.train[it.k], [x, y, , a] = this.place(g); it.t += dt; it.d += (R - 7 - it.d) * 0.3; it.x = CX + it.ux * it.d; it.y = CY + it.uy * it.d;
+      const g = this.train[it.k], [, , , a] = this.place(g); it.t += dt; it.d += (R - 7 - it.d) * 0.3; it.x = CX + it.ux * it.d; it.y = CY + it.uy * it.d;
       const px = CX + it.ux * (R - 1.4 * b), py = CY + it.uy * (R - 1.4 * b), past = (Math.cos(a) * it.uy - Math.sin(a) * it.ux) * this.dir < 0;
-      it.out = past && it.t > 0.08 && Math.hypot(px - x, py - y) > g.r + 12 + b;
+      it.out = past && it.t > 0.08 && this.gapTo(g, px, py) > b + 2;
       if (S.strength > 0.7) it.out = S.strength >= 1; // held in the teeth, then all at once
       if (it.out) out.push(it);
     }
@@ -599,12 +600,15 @@ class Roller extends Machine {
         const v = S.rng.range(420, 900), q = s * S.rng.range(0.15, 0.75), nx = -it.ux * Math.cos(q) + it.uy * Math.sin(q), ny = -it.uy * Math.cos(q) - it.ux * Math.sin(q);
         S.add(CX + it.ux * (R - 1.4 * b) - it.uy * s * b * 0.9, CY + it.uy * (R - 1.4 * b) + it.ux * s * b * 0.9, nx * v, ny * v, c);
       } });
+      if (this.rings) for (const q of out) S.pop(CX + q.ux * (R - b), CY + q.uy * (R - b), 1.7 * b, q.c);
       const it = out[0], x = CX + it.ux * R, y = CY + it.uy * R; this.count += out.length; if (S.strength >= 1) { S.fuse = true; S.boost = [x, y]; }
       S.burst(x, y, Math.min(8, out.length + 2), 620, { color: c });
       if (S.n < 60 || this.count > 20 + 70 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('m-press', 0.5, 1.2 - 0.3 * S.fill, it.ux * 0.7); S.sound('burst', 0.5, 1.25 - 0.35 * S.fill, it.ux * 0.7, out.length); }
       else S.sound('pop', 0.35, 0.8 + S.rng.f() * 0.6, it.ux * 0.7);
     }
   }
+  // How far a spot is from the tips of the teeth.
+  gapTo(g, X, Y) { const [x, y] = this.place(g); return Math.hypot(X - x, Y - y) - g.r - 10; }
   strain(S, u) { this.shiver = Math.sin(S.t * 47) * 0.004 * u; this.hot = Math.max(this.hot, u); }
   get gears() { this.th += this.shiver; const out = this.train.map((g) => { const [x, y, a] = this.place(g); return [x, y, g.r, g.z, a, 10]; }); this.th -= this.shiver; return out; }
   set gears(v) { /* the train computes its own */ }
@@ -612,5 +616,57 @@ class Roller extends Machine {
   parts() { const p = this.train.map((g) => this.place(g)); return [{ kind: 'rod', w: 20, pts: p.map(([x, y]) => [x, y]) }]; }
 }
 
-const KINDS = { star: Star, roller: Roller,  bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
+// ---- 11. Oval gear: one oval gear rolls round inside a ring of teeth and squashes whatever lies in its way ------------
+
+// The ring has three times the teeth of the gear, so after one lap everything is
+// back where it was and the video can loop.
+const OVAL = { ring: 66, teeth: 22, tall: 14, out: 16, points: 1440 };
+// The oval, measured along its edge: that is what makes it roll without slipping.
+let oval;
+const makeOval = () => {
+  const { points: n, ring, teeth } = OVAL, pitch = R + OVAL.out, len = [0]; let A = 1.5, B = 1;
+  for (let i = 1; i <= n; i++) { const p = (k) => [A * Math.cos((k / n) * TAU), B * Math.sin((k / n) * TAU)], [a, b] = p(i - 1), [c, d] = p(i); len.push(len[i - 1] + Math.hypot(c - a, d - b)); }
+  const whole = (TAU * pitch * teeth) / ring, k = whole / len[n]; A *= k; B *= k;
+  // The spot at distance s along the edge, and the direction it faces.
+  const at = (s) => {
+    const want = (((s % whole) + whole) % whole) / k; let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (len[m] <= want) lo = m; else hi = m; }
+    const u = ((lo + (want - len[lo]) / (len[hi] - len[lo])) / n) * TAU; return [A * Math.cos(u), B * Math.sin(u), Math.atan2(Math.sin(u) / B, Math.cos(u) / A)];
+  };
+  const step = whole / teeth, outline = [];
+  for (let i = 0; i < teeth; i++) for (const [f, h] of [[-0.3, -1], [-0.17, 1], [0.17, 1], [0.3, -1]]) { const [x, y, q] = at((i + 0.5 + f) * step); outline.push([x + Math.cos(q) * h * OVAL.tall, y + Math.sin(q) * h * OVAL.tall]); }
+  return { A, B, at, outline, pitch };
+};
+
+class Oval extends Roller {
+  constructor(recipe, S) {
+    super(recipe, S); oval ||= makeOval(); this.teeth = OVAL.ring; this.pace = 2.05; this.handful = 16; this.rings = true; this.train = [{ z: OVAL.teeth, r: oval.B, off: 0 }]; this.th = this.home = Math.PI / 2 - this.dir * S.rng.range(2.9, 3.3);
+  }
+  // th: where the gear touches the ring.
+  place() {
+    if (this.seen === this.th) return this.now;
+    const [x, y, q] = oval.at(oval.pitch * this.th), a = this.th - q, c = Math.cos(a), s = Math.sin(a); this.seen = this.th;
+    return (this.now = [CX + Math.cos(this.th) * oval.pitch - x * c + y * s, CY + Math.sin(this.th) * oval.pitch - x * s - y * c, a, this.th]);
+  }
+  gapTo(g, X, Y) {
+    const [x, y, a] = this.place(), c = Math.cos(a), s = Math.sin(a), p = (X - x) * c + (Y - y) * s, q = (Y - y) * c - (X - x) * s, f = Math.hypot(p / oval.A, q / oval.B) || 0.001;
+    return ((f - 1) * f) / Math.hypot(p / oval.A ** 2, q / oval.B ** 2) - OVAL.tall;
+  }
+  update(S, dt) {
+    super.update(S, dt);
+    // It comes down on its flat side twice in every turn.
+    const beat = Math.floor((this.th * 6) / TAU); if (beat !== this.beat) { if (this.beat !== undefined) S.sound('m-thud', 0.6, 0.8, (this.place()[0] - CX) / 600); this.beat = beat; }
+  }
+  get gears() { return []; }
+  set gears(v) { /* it has its own */ }
+  get cog() { const [x, y, a] = this.place(), w = 3 * this.shiver; return { x: x + 400 * w, y: y - 400 * w, a: a + w, A: oval.A, B: oval.B, outline: oval.outline }; }
+  // A row of discs along the long side fills the oval exactly.
+  colliders() {
+    const [x, y, a] = this.place(), { A, B } = oval, far = A - (B * B) / A, out = [];
+    for (let i = -4; i <= 4; i++) { const d = (far * i) / 4, X = x + Math.cos(a) * d, Y = y + Math.sin(a) * d; out.push({ ax: X, ay: Y, bx: X, by: Y, r: B * Math.sqrt(1 - (d * d) / (A * A - B * B)) + 9 }); }
+    return out;
+  }
+  parts() { return []; }
+}
+
+const KINDS = { star: Star, roller: Roller, oval: Oval, bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
 export const createMachine = (recipe, S) => new KINDS[recipe.machine](recipe, S);

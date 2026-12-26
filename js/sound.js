@@ -18,6 +18,8 @@ const INSTRUMENTS = {
   bead: () => make(0.55, (t, s) => osc(s, 523.25) * dec(t, 9) + 0.35 * Math.sin(TAU * 523.25 * 3.93 * t) * dec(t, 26) + 0.12 * Math.sin(TAU * 523.25 * 9.2 * t) * dec(t, 60) + 0.12 * s.noise() * dec(t, 500)),
   piano: () => make(1.3, (t) => { let v = 0; for (let k = 1; k < 9; k++) v += (Math.sin(TAU * C4 * k * Math.sqrt(1 + 0.0004 * k * k) * t) / k ** 1.25) * dec(t, 2.1 + 1.1 * k); return v * (1 + 0.5 * dec(t, 40)); }),
   musicbox: () => chimes(1.7, C4 * 2, [[1, 1, 3.4], [2, 0.16, 5], [3, 0.1, 8], [5.4, 0.16, 17], [8.9, 0.06, 34]], { tap: 0.25 }),
+  // A soft bubble that lands on a clear note.
+  popnote: () => make(0.42, (t, s) => (osc(s, C4 * (1 - 0.35 * dec(t, 130))) * dec(t, 13) + 0.22 * osc(s, C4 * 2.01, 'q') * dec(t, 30)) * Math.min(1, t / 0.003) + 0.16 * low(s, s.noise(), 3000) * dec(t, 190)),
   kalimba: () => chimes(1.2, C4, [[1, 1, 4.6], [2, 0.2, 7], [3, 0.08, 10], [5.42, 0.16, 26], [8.9, 0.05, 45]], { soft: 0.0015, tap: 0.6 }),
   marimba: () => chimes(1.0, C4, [[1, 1, 6.2], [3.98, 0.3, 17], [9.2, 0.1, 40]], { soft: 0.002, tap: 0.4 }),
   harp: () => make(2.0, (t) => { let v = 0; for (let k = 1; k < 13; k++) v += pluck(k) * Math.sin(TAU * C4 * k * (1 + 0.00012 * k * k) * t) * dec(t, 1.7 + 0.75 * k); return v * Math.min(1, t / 0.002); }),

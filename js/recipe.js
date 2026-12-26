@@ -11,7 +11,7 @@ const COLOR_SETS = [
 ];
 const BACKDROPS = [['#0b0a16', '#000000'], ['#0a0f1c', '#000001'], ['#150a16', '#010001'], ['#07130f', '#000000'], ['#140c07', '#000000']];
 const STYLES = ['steel', 'forge', 'neon', 'gold', 'glass'];
-const ENDINGS = ['blast', 'flood', 'blackhole', 'chain']; // what Auto picks from; creatures are chosen by hand
+const ENDINGS = ['blast', 'flood', 'blackhole', 'chain', 'smash']; // what Auto picks from; creatures are chosen by hand
 const CREATURES = ['monster', 'octopus', 'snake'];
 
 // walls: the arenas each machine works in.
@@ -28,7 +28,8 @@ const MACHINES = {
 export const MACHINE_IDS = Object.keys(MACHINES); // what Auto goes through; the ones below are chosen by hand
 Object.assign(MACHINES, {
   star:     { label: 'Star press', walls: ['circle'], captions: ['Every wedge meets in the middle ⭐', 'How long can one ball dodge this?'] },
-  roller:   { label: 'Rolling gears', walls: ['circle'], fixed: ['shape', 'bounce'], captions: ['The gears never stop rolling ⚙️', 'One tiny ball vs four gears'] },
+  roller:   { label: 'Rolling gears', walls: ['circle'], fixed: ['shape', 'bounce', 'rim'], captions: ['The gears never stop rolling ⚙️', 'One tiny ball vs four gears'] },
+  oval:     { label: 'Oval gear', walls: ['circle'], fixed: ['shape', 'bounce', 'rim'], captions: ['It rolls over every single ball ⚙️', 'One gear. Too many balls.'] },
   beads:    { label: 'Bead dance', walls: ['circle'], fixed: ['shape', 'bounce', 'ending'], captions: ['Every ring has its own rhythm ✨', 'Watch the shape fall apart and come back'] },
 });
 const FIGURES = ['star', 'flower', 'heart', 'ninja'];
@@ -40,13 +41,14 @@ export const OPTIONS = [
   { key: 'song', label: 'Song', only: usesSong, choices: SONG_LIST },
   { key: 'figure', label: 'Shape', only: (r) => r.machine === 'beads', choices: [['star', 'Star'], ['flower', 'Flower'], ['heart', 'Heart'], ['ninja', 'Ninja star']] },
   { key: 'shape', label: 'Walls', choices: [['square', 'Box'], ['hex', 'Hexagon'], ['circle', 'Circle']] },
+  { key: 'rim', label: 'Border look', only: (r) => r.machine !== 'beads' && !MACHINES[r.machine].fixed?.includes('rim') && (r.shape === 'circle' || (r.anyWall && MACHINES[r.machine].walls.includes('circle'))), choices: [['line', 'Line'], ['gear', 'Gear ring']] },
   { key: 'border', label: 'Border', only: () => true, choices: [['steady', 'Steady'], ['shaky', 'Shaky']] },
   { key: 'bounce', label: 'Bounce', range: [50, 100, 5] },
   { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
   { key: 'style', label: 'Metal', choices: [['steel', 'Steel'], ['forge', 'Hot iron'], ['neon', 'Neon'], ['gold', 'Gold'], ['glass', 'Glass']] },
   { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
-  { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
-  { key: 'finish', label: 'Machine at the end', only: (r) => r.machine !== 'beads' && !CREATURES.includes(r.ending), choices: [['breaks', 'Breaks'], ['works', 'Keeps working']] },
+  { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['smash', 'Shatter'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
+  { key: 'finish', label: 'Machine at the end', only: (r) => r.machine !== 'beads' && r.ending !== 'smash' && !CREATURES.includes(r.ending), choices: [['breaks', 'Breaks'], ['works', 'Keeps working']] },
 ];
 export const soundName = (part, kind, clips = []) => (clipId(kind) ? clips.find((c) => c.id === clipId(kind))?.title || 'My sound' : SAMPLES[part].find(([id]) => id === kind)?.[1]);
 export const isSound = (part, kind) => !!clipId(kind) || SAMPLES[part].some(([id]) => id === kind);
@@ -79,7 +81,10 @@ export function makeRecipe(seedText, machineId, picks = {}) {
   const dice = makeRng(seed ^ 0xb02de2);
   recipe.border = picks.border || dice.pick(['steady', 'shaky']);
   // A creature needs the whole arena for himself, so there the machine always breaks.
-  recipe.finish = dice.pick(['breaks', 'works']); if (picks.finish) recipe.finish = picks.finish; if (CREATURES.includes(recipe.ending)) recipe.finish = 'breaks';
+  recipe.finish = dice.pick(['breaks', 'works']); if (picks.finish) recipe.finish = picks.finish; if (recipe.ending === 'smash' || CREATURES.includes(recipe.ending)) recipe.finish = 'breaks';
+  // The gear border is round, so choosing it brings the circle with it.
+  recipe.anyWall = !picks.shape; if (picks.rim === 'gear' && recipe.anyWall && info.walls.includes('circle')) recipe.shape = 'circle';
+  const rim = picks.rim || (dice.f() < 0.4 ? 'gear' : 'line'); recipe.rim = machine === 'oval' ? 'gear' : recipe.shape === 'circle' && machine !== 'roller' && machine !== 'beads' ? rim : 'line';
   recipe.mix = mixOf(recipe, picks.mix);
   return recipe;
 }
@@ -92,7 +97,8 @@ function mixOf(recipe, picks = {}, auto = {}) {
 // a good video is one clear idea, not everything at once.
 function surprise(recipe, picks = {}) {
   const dice = makeRng(recipe.seed ^ 0x50d2), beads = recipe.machine === 'beads', all = SAMPLES.pop.map(([id]) => id), at = all.indexOf('classic'), real = all.slice(0, at + 1), tunes = all.slice(at + 1, -2);
-  const chosen = picks.pop?.kind, pop = chosen || dice.pick(dice.f() < 0.18 ? ['ting'] : dice.f() < 0.55 ? real : dice.f() < 0.6 ? tunes : ['song', 'storm']), boom = { kind: dice.pick(SAMPLES.boom)[0] };
+  // The oval gear mostly keeps the melody that was made for it.
+  const chosen = picks.pop?.kind || (recipe.machine === 'oval' && dice.f() < 0.65 ? 'popsong' : null), pop = chosen || dice.pick(dice.f() < 0.18 ? ['ting'] : dice.f() < 0.55 ? real : dice.f() < 0.6 ? tunes : ['song', 'storm']), boom = { kind: dice.pick(SAMPLES.boom)[0] };
   // Your own sound, or a song: that is the star, so nothing gets in its way.
   if (clipId(pop) || pop === 'storm') return { bg: { on: dice.f() < 0.35, vol: 0.6 }, pop: { kind: pop }, wall: { on: false }, boom };
   if (pop === 'song') return { bg: { on: dice.f() < 0.5, vol: 0.7 }, pop: { kind: pop }, wall: { kind: 'song', on: beads || dice.f() < 0.5 }, boom };

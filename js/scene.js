@@ -14,6 +14,8 @@ const STYLES = {
   glass: () => ({ edge: '#dfeaff', body: '#33405c', lit: '#6f86b3', shine: '#ffffff', bolt: '#ffffff', grain: 0, alpha: 0.62 }),
 };
 
+const RIM = 66; // teeth of the gear border
+
 export class Scene {
   constructor(recipe, canvas, scale) {
     this.recipe = recipe; this.canvas = canvas; this.scale = scale;
@@ -207,6 +209,7 @@ export class Scene {
     for (const p of arms) { const at = p.hinge || p.pts[0]; this.bolt(at[0], at[1], p.w * (p.hinge ? 0.72 : 0.5)); if (p.tip) this.bolt(...p.pts[1], p.w * 0.45); }
     const plates = parts.filter((p) => p.kind === 'plate');
     for (const p of plates) this.plate(p, heat, true);
+    if (m.cog) this.cog(m.cog, heat);
     for (const [x, y, r, teeth, a, tall] of m.gears || []) this.gear(x, y, r, teeth, a, heat, tall);
     c.restore();
   }
@@ -310,8 +313,37 @@ export class Scene {
     this.bolt(0, 0, r * 0.3); c.restore();
   }
 
-  debris(S) {
+  // The oval gear: one solid plate with teeth, an engraved line and a big hub.
+  cog({ x, y, a, A, B, outline }, heat, cast = true) {
+    const { c, style: s } = this, path = this.gearCache.get('cog') || new Path2D(); if (!this.gearCache.has('cog')) { for (const [u, v] of outline) path.lineTo(u, v); path.closePath(); this.gearCache.set('cog', path); }
+    c.save(); if (s.alpha) c.globalAlpha *= 0.85; c.translate(x, y); c.lineJoin = 'round';
+    if (cast) { c.save(); c.translate(7, 11); c.rotate(a); c.fillStyle = 'rgba(0,0,0,.45)'; c.fill(path); c.restore(); }
+    c.rotate(a);
+    if (s.glow) { c.globalCompositeOperation = 'lighter'; c.lineWidth = 16; c.strokeStyle = fade(s.glow, 0.22 + 0.2 * heat); c.stroke(path); c.globalCompositeOperation = 'source-over'; }
+    const ca = Math.cos(-a - 2.3) * A, sa = Math.sin(-a - 2.3) * A, g = c.createLinearGradient(ca, sa, -ca, -sa); g.addColorStop(0, light(s.lit, s.glow ? 0.1 : 0.42)); g.addColorStop(0.5, s.lit); g.addColorStop(1, s.body);
+    c.fillStyle = g; c.fill(path); if (s.grain) { c.globalAlpha *= s.grain * 0.6; c.fillStyle = this.grain; c.fill(path); c.globalAlpha /= s.grain * 0.6; }
+    if (heat > 0.03) { c.globalCompositeOperation = 'lighter'; c.lineWidth = 26; c.strokeStyle = fade(s.glow || '#ff6a1c', 0.3 * heat); c.stroke(path); c.globalCompositeOperation = 'source-over'; }
+    c.lineWidth = 7; c.strokeStyle = s.edge; c.stroke(path); c.lineWidth = 1.6; c.strokeStyle = s.shine; c.globalAlpha *= 0.55; c.stroke(path); c.globalAlpha /= 0.55;
+    for (const [d, w, col, o] of [[0, 4, s.edge, 0.9], [1.8, 1.6, s.shine, 0.5]]) { c.beginPath(); c.ellipse(d, d, A * 0.62, B * 0.6, 0, 0, TAU); c.lineWidth = w; c.strokeStyle = col; c.globalAlpha *= o; c.stroke(); c.globalAlpha /= o; }
+    for (const d of [-1, 1]) { this.bolt(d * A * 0.42, 0, 7); this.bolt(d * A * 0.76, 0, 5); }
+    for (let i = 0; i < 6; i++) this.bolt(Math.cos((i / 6) * TAU) * 36, Math.sin((i / 6) * TAU) * 36, 4.5);
+    this.bolt(0, 0, 22); this.bolt(0, 0, 11); c.restore();
+  }
+
+  // Broken steel. Every piece is the real thing, cut out along its ragged edges.
+  chunks(S) {
     const { c } = this;
+    for (const p of S.chunks) {
+      const w = p.what, far = w ? w.size * 2.2 : R + 90, mid = w ? w.size * 0.6 : R + 28, at = (a, r) => c.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      c.save(); c.globalAlpha = 1 - ramp(p.age, 1.2, 1.9); c.translate(p.x, p.y); c.rotate(p.rot); c.translate(-p.mx, -p.my);
+      const wide = w ? 2.2 : 0.32; c.beginPath(); c.moveTo(0, 0); at(p.from + p.bends[0] * wide, mid); at(p.from, far); at((p.from + p.to) / 2, far * 1.25); at(p.to, far); at(p.to + p.bends[1] * wide, mid); c.closePath(); c.clip();
+      if (!w) { if (this.rack) c.drawImage(this.rack, -this.reach, -this.reach, 2 * this.reach, 2 * this.reach); } else if (w.cog) this.cog({ ...w.cog, x: 0, y: 0 }, 0, false); else { const [, , r, teeth, a, tall] = w.gear; this.gear(0, 0, r, teeth, a, 0, tall); }
+      c.restore();
+    }
+  }
+
+  debris(S) {
+    const { c } = this; if (S.chunks) this.chunks(S);
     for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (d.part.kind === 'plate') this.plate(d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
   }
 
@@ -326,42 +358,49 @@ export class Scene {
   // A wall with teeth on the inside, like one giant gear. Drawn once and then
   // reused: only the coloured light on its teeth changes.
   toothed(S, teeth) {
-    const { c, style: s } = this, far = R + 50, half = far + 14;
+    // deep: the new look, with long teeth, bright steel and small screws.
+    const { c, style: s } = this, deep = teeth === RIM, root = R + (deep ? 32 : 21), far = R + (deep ? 57 : 50), half = this.reach = far + 14;
     const layer = (draw) => { const cv = makeCanvas(2 * half * this.scale, 2 * half * this.scale), x = cv.getContext('2d'); x.scale(this.scale, this.scale); x.translate(half, half); draw(x); return cv; };
     if (!this.rack) {
       const d = TAU / teeth, inner = this.teeth = new Path2D();
-      for (let i = 0; i < teeth; i++) for (const [f, q] of [[-0.3, R + 21], [-0.17, R], [0.17, R], [0.3, R + 21]]) inner.lineTo(Math.cos((i + f) * d) * q, Math.sin((i + f) * d) * q);
+      for (let i = 0; i < teeth; i++) for (const [f, q] of [[-0.3, root], [-0.17, R], [0.17, R], [0.3, root]]) inner.lineTo(Math.cos((i + f) * d) * q, Math.sin((i + f) * d) * q);
       inner.closePath(); const band = new Path2D(inner); band.moveTo(far, 0); band.arc(0, 0, far, 0, TAU); this.lit = new Map();
       this.rack = layer((x) => {
         if (s.alpha) x.globalAlpha = 0.85;
         if (s.glow) { x.lineWidth = 16; x.strokeStyle = fade(s.glow, 0.25); x.stroke(inner); }
-        const g = x.createLinearGradient(-far * 0.7, -far * 0.7, far * 0.7, far * 0.7); g.addColorStop(0, s.lit); g.addColorStop(0.45, s.body); g.addColorStop(1, mix(s.body, '#000000', 0.35));
+        if (deep) { x.beginPath(); x.arc(0, 0, root + 4, 0, TAU); x.arc(0, 0, R, 0, TAU, true); x.fillStyle = '#030306'; x.fill(); }
+        const g = x.createLinearGradient(-far * 0.7, -far * 0.7, far * 0.7, far * 0.7); g.addColorStop(0, deep ? light(s.lit, s.glow ? 0.1 : 0.55) : s.lit); g.addColorStop(0.45, deep ? s.lit : s.body); g.addColorStop(1, mix(s.body, '#000000', 0.35));
         x.fillStyle = g; x.fill(band, 'evenodd'); if (s.grain) { x.globalAlpha *= s.grain; x.fillStyle = this.grain; x.fill(band, 'evenodd'); x.globalAlpha /= s.grain; }
+        if (deep) {
+          x.lineJoin = 'round'; x.lineWidth = 8; x.strokeStyle = s.edge; x.stroke(inner); x.lineWidth = 1.6; x.strokeStyle = s.shine; x.globalAlpha *= 0.6; x.stroke(inner); x.globalAlpha /= 0.6;
+          for (let i = 0; i < 22; i++) { const a = ((i + 0.5) / 22) * TAU, u = Math.cos(a) * (R + 45), v = Math.sin(a) * (R + 45); x.beginPath(); x.arc(u, v, 4.6, 0, TAU); x.fillStyle = s.edge; x.fill(); x.beginPath(); x.arc(u - 1.2, v - 1.4, 1.7, 0, TAU); x.fillStyle = s.shine; x.fill(); }
+          x.beginPath(); x.arc(0, 0, far - 1, 0, TAU); x.lineWidth = 2; x.strokeStyle = s.edge; x.stroke(); return;
+        }
         x.lineWidth = 3; x.strokeStyle = s.edge; x.stroke(band);
         x.beginPath(); x.arc(0, 0, R + 36, 0, TAU); x.lineWidth = 2.5; x.strokeStyle = s.shine; x.globalAlpha *= 0.35; x.stroke();
       });
     }
-    const light = (col) => { if (!this.lit.has(col)) { if (this.lit.size > 2) this.lit.delete(this.lit.keys().next().value); this.lit.set(col, layer((x) => { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = col; x.stroke(this.teeth); })); } return this.lit.get(col); };
+    const glow = (col) => { if (!this.lit.has(col)) { if (this.lit.size > 2) this.lit.delete(this.lit.keys().next().value); this.lit.set(col, layer((x) => { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = col; x.stroke(this.teeth); })); } return this.lit.get(col); };
     c.save(); c.translate(CX + this.wave * 0.7 * Math.sin(S.t * 61), CY + this.wave * 0.7 * Math.cos(S.t * 47));
     if (S.ring < 1) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R + 90, -Math.PI / 2 - Math.PI * S.ring, -Math.PI / 2 + Math.PI * S.ring); c.closePath(); c.clip(); }
     const put = (cv, a) => { c.globalAlpha = a; c.drawImage(cv, -half, -half, 2 * half, 2 * half); };
     put(this.rack, 1); c.globalCompositeOperation = 'lighter';
-    const hot = Math.min(1, S.tension * 1.5); if (hot > 0) put(light('#ff3216'), hot); if (hot < 1) put(light(this.col(S.tint)), (0.25 + 0.6 * S.pulse) * (1 - hot));
+    const hot = Math.min(1, S.tension * 1.5); if (hot > 0) put(glow('#ff3216'), hot); if (hot < 1) put(glow(this.col(S.tint)), (deep ? 0.05 + 0.4 * S.pulse : 0.25 + 0.6 * S.pulse) * (1 - hot));
     c.restore();
   }
   wall(S) {
-    const { c } = this, t = S.tension, tint = this.col(S.tint), { teeth } = S.machine; if (teeth) this.toothed(S, teeth);
+    const { c } = this, t = S.tension, tint = this.col(S.tint), teeth = S.machine.teeth || (this.recipe.rim === 'gear' ? RIM : 0), smash = this.recipe.ending === 'smash'; if (teeth) this.toothed(S, teeth);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
     const beat = this.still ? 0 : S.pulse, arc = (w, style) => { this.trace(S.ring, 3, this.wave); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
     c.lineCap = 'butt'; c.lineJoin = 'miter'; c.globalCompositeOperation = 'lighter';
-    arc(30, fade(t > 0 ? '#ff3a18' : tint, 0.08 + 0.3 * S.pulse + 0.34 * t));
+    if (teeth !== RIM) arc(30, fade(t > 0 ? '#ff3a18' : tint, 0.08 + 0.3 * S.pulse + 0.34 * t));
     c.globalCompositeOperation = 'source-over'; if (!teeth) arc(6 + 3 * beat + (this.still ? 0 : 3 * t), col);
     if (t > 0.15) {
       const k = ramp(t, 0.15, 1); c.save(); c.translate(CX, CY); c.lineJoin = c.lineCap = 'round';
       this.cracks.forEach((pts, i) => {
         const u = clamp(k * 1.7 - (i % 5) * 0.16); if (u <= 0) return;
         const m = Math.max(2, Math.ceil(u * pts.length));
-        for (const [w, q] of [[14, 'rgba(255,60,15,.45)'], [4.5, '#fff3d6']]) { c.beginPath(); pts.slice(0, m).forEach((p) => c.lineTo(p[0], p[1])); c.lineWidth = w; c.strokeStyle = q; c.stroke(); }
+        for (const [w, q] of smash ? [[13, 'rgba(255,30,15,.4)'], [5, '#ff4632']] : [[14, 'rgba(255,60,15,.45)'], [4.5, '#fff3d6']]) { c.beginPath(); pts.slice(0, m).forEach((p) => c.lineTo(p[0], p[1])); c.lineWidth = w; c.strokeStyle = q; c.stroke(); }
       });
       c.restore();
     }
@@ -372,6 +411,7 @@ export class Scene {
     for (const s of S.shards) {
       c.save(); c.globalAlpha = 1 - ramp(s.age, 0.9, 1.9); c.translate(s.x, s.y); c.rotate(s.rot);
       c.beginPath(); for (const p of s.pts) c.lineTo(p[0], p[1]); c.lineJoin = 'round';
+      if (s.red) { c.lineCap = 'round'; c.lineWidth = 11; c.strokeStyle = 'rgba(255,40,20,.35)'; c.stroke(); c.lineWidth = 4.5; c.strokeStyle = '#ff5240'; c.stroke(); c.restore(); continue; }
       c.lineWidth = 15; c.lineCap = 'round'; c.strokeStyle = fade('#ff4a1e', 0.6); c.stroke(); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.restore();
     }
   }

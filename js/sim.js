@@ -16,13 +16,13 @@ const SETTLE = 0.5;    // time for the last gaps to close, while the machine kee
 export const LAST_BITE = 1.35; // the last crush, against a completely full arena. It ends in the explosion.
 const BURST = 0.6;     // with a creature: the machine blows up, then he comes
 const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
-const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
+const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0, smash: 2.1 };
 
 // The first seconds decide if people stay. This tries a few opening shots and
 // keeps the first one that is caught early and multiplies well.
 function bestKick(recipe) {
   let best = 0, score = -1e9;
-  const rolls = recipe.machine === 'roller', tries = rolls ? 18 : 8, long = rolls ? 2.6 : 4.5;
+  const rolls = ['roller', 'oval'].includes(recipe.machine), tries = rolls ? 18 : 8, long = rolls ? 2.6 : 4.5;
   for (let kick = 0; kick < tries; kick++) {
     const S = new Sim({ ...recipe, kick }, true); let first = 0;
     while (S.t < long && (first || S.t < (rolls ? long : 1.7) || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
@@ -53,7 +53,7 @@ export class Sim {
 
     this.batches = [];   // balls being crushed right now
     this.events = [];    // sounds starting on this frame
-    this.parts = []; this.shocks = []; this.shards = []; this.debris = []; this.pops = [];
+    this.parts = []; this.shocks = []; this.shards = []; this.debris = []; this.chunks = []; this.pops = [];
     this.shake = 0; this.flash = 0; this.pulse = 0; this.tension = 0; this.fill = 0;
     this.jolt = 0; this.closing = false; this.works = recipe.finish === 'works' && !CREATURES[recipe.ending]; // the machine survives the explosion
     this.ring = 1; this.hole = 0; this.show = 1; this.ballShow = 1; this.swell = 1;
@@ -538,18 +538,29 @@ export class Sim {
   breakRing(power) {
     const { rng } = this, [bx, by] = this.recipe.ending === 'chain' ? [CX, CY] : this.boost;
     if (this.show > 0 && !this.works) this.shatter();
-    this.ring = 0; this.flash = 0.5 * power; this.shake = 70 * power; this.sound('boom', 1);
-    this.shock(bx, by, { size: 1500, life: 0.9, width: 60, color: -1 });
-    this.shock(bx, by, { size: 1000, life: 1.1, width: 34, color: this.tint });
-    for (let k = 0; k < 34; k++) {
+    this.ring = 0; this.flash = 0.5 * power; this.shake = 70 * power; this.sound('boom', 1); const thin = this.recipe.ending === 'smash' ? 0.3 : 1;
+    this.shock(bx, by, { size: 1500, life: 0.9, width: 60 * thin, color: -1 });
+    this.shock(bx, by, { size: 1000, life: 1.1, width: 34 * thin, color: this.tint });
+    const smash = this.recipe.ending === 'smash'; if (this.recipe.rim === 'gear' || (smash && this.machine.teeth)) this.breakSteel(null, 13);
+    else for (let k = 0; k < 34; k++) {
       const a = (k / 34) * TAU, v = rng.range(500, 1700), half = (TAU / 34) * rng.range(0.3, 0.47), at = (q) => [Math.cos(q) * this.shape.rim(q), Math.sin(q) * this.shape.rim(q)], [mx, my] = at(a);
       this.shards.push({ x: CX + mx, y: CY + my, pts: [at(a - half), [mx, my], at(a + half)].map(([px, py]) => [px - mx, py - my]), vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: 0, vr: rng.range(-9, 9), age: 0, g: 700 });
     }
     this.burst(bx, by, 170, 2100, { size: 12, life: 1.0, color: -1, drag: 1.6 });
   }
+  // Solid steel breaks into pieces with ragged edges. what: a gear, or nothing for the ring.
+  breakSteel(what, count) {
+    const { rng } = this, cuts = Array.from({ length: count }, (_, i) => ({ a: ((i + rng.range(-0.28, 0.28)) / count) * TAU, bend: rng.range(-0.09, 0.09) })), [ox, oy] = what ? [what.x, what.y] : [CX, CY], mid = what ? what.size * 0.55 : R + 28;
+    cuts.forEach((p, i) => {
+      const q = cuts[(i + 1) % count], a1 = q.a + (i === count - 1 ? TAU : 0), a = (p.a + a1) / 2, mx = Math.cos(a) * mid, my = Math.sin(a) * mid, v = rng.range(480, 1150), away = what ? a + rng.range(-0.4, 0.4) : a;
+      this.chunks.push({ what, from: p.a, to: a1, bends: [p.bend, q.bend], mx, my, x: ox + mx, y: oy + my, vx: Math.cos(away) * v, vy: Math.sin(away) * v - 180, rot: 0, vr: rng.range(-5, 5), age: 0, g: 900 });
+    });
+  }
   // The machine itself comes apart.
   shatter() {
-    const { rng } = this; this.show = 0; this.sound('broke');
+    const { rng } = this; this.show = 0; this.sound('broke'); const { cog } = this.machine;
+    if (cog) this.breakSteel({ cog, x: cog.x, y: cog.y, size: cog.B }, 6);
+    else if (this.recipe.ending === 'smash') for (const g of this.machine.gears || []) this.breakSteel({ gear: g.slice(), x: g[0], y: g[1], size: g[2] }, g[2] > 80 ? 5 : 3);
     for (const p of this.machine.parts()) {
       const m = p.pts[Math.floor(p.pts.length / 2)], a = Math.atan2(m[1] - CY, m[0] - CX) + rng.range(-0.6, 0.6), v = rng.range(500, 1300);
       this.debris.push({ part: { ...p, pts: p.pts.map(([x, y]) => [x - m[0], y - m[1]]) }, x: m[0], y: m[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200, rot: 0, vr: rng.range(-7, 7), age: 0, g: 900 });
@@ -559,7 +570,7 @@ export class Sim {
   afterFrame() {
     if (this.creature) { if (this.creature.update()) this.done = true; return this.creature.dt; }
     // Slow motion right after the bang lets you see every ball fly.
-    const slowEnd = { blast: 0.62, flood: 0.25, blackhole: 0.45, chain: this.tEnd - 1.15 }[this.recipe.ending];
+    const slowEnd = { blast: 0.62, smash: 0.5, flood: 0.25, blackhole: 0.45, chain: this.tEnd - 1.15 }[this.recipe.ending];
     const from = this.recipe.ending === 'chain' ? this.tEnd - 1.57 : 0.05, slow = this.tau < from || this.tau > slowEnd ? 1 : 0.24;
     this.speed = lerp(this.speed ?? 1, slow, 0.16);
     const dt = DT * this.speed;
@@ -586,7 +597,7 @@ export class Sim {
       const stays = this.works && this.machine;
       this.marks.add('reset'); this.reset(); this.sound('draw', 0.5); this.hole = 0; this.swell = 1; this.ballShow = 0; this.show = 0; this.closing = false; this.late = 0; this.dead.fill(0);
       if (stays) { this.home = this.machine.joints.map(([o, k]) => o[k]); this.machine = stays; }
-      this.debris = []; this.shards = [];
+      this.debris = []; this.shards = []; this.chunks = [];
     }
     this.ring = smooth(ramp(e, 0, 0.6));
     if (this.works) { this.show = 1; this.machine.roll?.(this); this.machine.goHome(this.home, e / 0.95); }
@@ -624,6 +635,18 @@ export class Sim {
     }
     this.dodge();
   }
+
+  // 5. Everything is steel, and all of it breaks: a white flash, then ring and
+  //    machine fly apart in pieces. Red splinters of the cracks are the last to fade.
+  smashStart(rng) {
+    this.flash = 0.86; this.sound('clank', 0.8, 0.7); this.sound('crack', 0.9, 0.8);
+    for (let i = 0; i < this.n; i++) this.launch(i, rng, 0.2);
+    for (let k = 0; k < 40; k++) {
+      const a = rng.range(0, TAU), q = this.shape.rim(a), v = rng.range(120, 900), l = rng.range(10, 24), b = rng.range(0, TAU), at = (d) => [Math.cos(d) * l, Math.sin(d) * l];
+      this.shards.push({ red: true, x: CX + Math.cos(a) * q, y: CY + Math.sin(a) * q, pts: [at(b), [0, 0], at(b + rng.range(1.6, 2.6))], vx: Math.cos(a) * v, vy: Math.sin(a) * v - 150, rot: 0, vr: rng.range(-4, 4), age: 0, g: 260, drag: 1.1 });
+    }
+  }
+  smash(dt) { this.blast(dt); }
 
   // 2. The ring snaps, the balls swell until they cover the whole screen,
   //    then they pop in a wave from the middle, like bubble wrap.
@@ -727,13 +750,14 @@ export class Sim {
       if (p.drag) { const d = Math.exp(-p.drag * dt); p.vx *= d; p.vy *= d; }
       p.x += p.vx * dt; p.y += p.vy * dt; if (p.vr) p.rot += p.vr * dt;
     };
-    this.parts.forEach(step); this.shards.forEach(step); this.debris.forEach(step);
+    this.parts.forEach(step); this.shards.forEach(step); this.debris.forEach(step); this.chunks.forEach(step);
     for (const s of this.shocks) s.age += dt;
     for (const p of this.pops) p.age += dt;
     this.parts = this.parts.filter((p) => p.age < p.life);
     this.shocks = this.shocks.filter((s) => s.age < s.life);
     this.pops = this.pops.filter((p) => p.age < 0.26);
     this.shards = this.shards.filter((s) => s.age < 2);
+    this.chunks = this.chunks.filter((s) => s.age < 2 && s.y < H + 400);
     this.debris = this.debris.filter((s) => s.y < H + 500 && s.age < 3);
   }
 }

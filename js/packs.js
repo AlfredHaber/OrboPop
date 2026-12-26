@@ -28,12 +28,14 @@ const MACHINES = {
   gears: { label: 'Gear machine', bed: [['strokes', 0.24, 0.9], ['pump', 0.1, 0.8]], up: ['valve', 0.12, 0.7], hit: ['clunk', 'clank'], hard: 0.45, push: [0.22, 0.85], step: ['snap'], down: ['exhaust', 0.16, 0.8] },
 };
 // Which one each machine of the video is, and how deep it sounds.
-const BODY = { rams: ['hydraulic', 1], jaws: ['hydraulic', 0.88], star: ['hydraulic', 0.94], beads: ['hydraulic', 1.06], bloom: ['punch', 0.95], scissors: ['punch', 1.15], relay: ['air', 1.08], crane: ['air', 1], carousel: ['air', 0.92], mill: ['gears', 1], roller: ['gears', 0.88] };
+const BODY = { rams: ['hydraulic', 1], jaws: ['hydraulic', 0.88], star: ['hydraulic', 0.94], beads: ['hydraulic', 1.06], bloom: ['punch', 0.95], scissors: ['punch', 1.15], relay: ['air', 1.08], crane: ['air', 1], carousel: ['air', 0.92], mill: ['gears', 1], roller: ['gears', 0.88], oval: ['gears', 0.94] };
 
 // Instruments. inst: made in sound.js. key: steps up or down. up: how high the
 // small hits sing. road: the chords, one after the other.
 const I = [0, 4, 7, 12], VI = [-3, 0, 4, 9], IV = [-7, 0, 5, 9], V = [-5, 2, 7, 11], III = [-8, -1, 4, 7];
 const TUNED = {
+  // line: a melody of its own. Every ball that pops plays the next note.
+  popsong: { label: 'Pop melody', inst: 'popnote', key: 0, up: 0, gain: 0.95, road: [VI, IV, I, V], line: [-3, 0, 4, 7, 4, 0, 2, 4, -5, -1, 2, 7, 5, 4, 2, -1, -7, -3, 0, 5, 4, 0, -3, 0, -5, -1, 2, 4, 2, -1, -5, 2] },
   musicbox: { label: 'Music box', inst: 'musicbox', key: 0, up: 0, gain: 0.6, road: [I, VI, IV, V] },
   kalimba: { label: 'Kalimba', inst: 'kalimba', key: 2, up: 12, gain: 0.72, road: [I, IV, VI, V] },
   marimba: { label: 'Marimba', inst: 'marimba', key: -3, up: 12, gain: 0.78, road: [VI, IV, I, V] },
@@ -50,7 +52,7 @@ export const SAMPLES = {
   wall: [['tap', 'Soft tap'], ['glass', 'Glass ticks'], ...grains, ...tuned, ['song', 'Guess the song']],
   boom: [['classic', 'Big boom'], ['bass', 'Deep bass'], ['fireworks', 'Fireworks'], ['sparkle', 'Sparkle']],
 };
-export const usual = (part, machine) => ({ bg: BODY[machine][0], pop: 'bubbles', wall: 'tap', boom: 'classic' })[part];
+export const usual = (part, machine) => ({ bg: BODY[machine][0], pop: machine === 'oval' ? 'popsong' : 'bubbles', wall: 'tap', boom: 'classic' })[part];
 export const clipId = (kind) => (/^clip:\d+$/.test(kind) ? +kind.slice(5) : 0);
 
 // Old melodies that belong to everyone, as steps above middle C. beats and speed
@@ -154,7 +156,7 @@ export class Director {
     const m = MACHINES[this.kind.bg], c = this.clip.bg, n = e.name;
     if (c) {
       // The gears never close, so there it follows the crushing.
-      const cue = ['mill', 'roller'].includes(this.recipe.machine) ? 'm-press' : 'm-up';
+      const cue = ['mill', 'roller', 'oval'].includes(this.recipe.machine) ? 'm-press' : 'm-up';
       if (c.when === 'work' && n === cue && !this.wait('work', t, 0.15)) out.push({ name: c.name, gain: 0.9, rate: 1, pan: 0, cut: true });
       return;
     }
@@ -251,6 +253,9 @@ export class Director {
       if (this.wait('bead', t, 0.04)) return;
       const n = 12 * Math.log2(e.rate); let best = 0; for (let k = -10; k < 16; k++) if (Math.abs(step(k) - n) < Math.abs(step(best) - n)) best = k;
       sing(step(best), 0.55 * (0.6 + 0.4 * Math.min(1, e.gain)), 0, e.pan * 0.6);
+    } else if (m.line && (e.name === 'burst' || e.name === 'pop')) {
+      if (this.wait('line', t, 0.085)) return;
+      for (let i = 0, k = Math.min(3, e.name === 'pop' ? 1 : e.k || 1); i < k; i++) { sing(m.line[this.note++ % m.line.length], e.name === 'pop' ? 0.7 : 0.95, i * 0.09, clamp(e.pan * 0.6, -0.7, 0.7)); this.last.line = t + i * 0.09; }
     } else if (e.name === 'burst') {
       if (this.wait('chord', t, 0.1)) return;
       if (!this.wait('road', t, 0.7)) this.chord++;
