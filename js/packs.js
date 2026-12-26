@@ -28,7 +28,7 @@ const MACHINES = {
   gears: { label: 'Gear machine', bed: [['strokes', 0.24, 0.9], ['pump', 0.1, 0.8]], up: ['valve', 0.12, 0.7], hit: ['clunk', 'clank'], hard: 0.45, push: [0.22, 0.85], step: ['snap'], down: ['exhaust', 0.16, 0.8] },
 };
 // Which one each machine of the video is, and how deep it sounds.
-const BODY = { rams: ['hydraulic', 1], jaws: ['hydraulic', 0.88], star: ['hydraulic', 0.94], beads: ['hydraulic', 1.06], bloom: ['punch', 0.95], scissors: ['punch', 1.15], relay: ['air', 1.08], crane: ['air', 1], carousel: ['air', 0.92], mill: ['gears', 1], roller: ['gears', 0.88], oval: ['gears', 0.94] };
+const BODY = { rams: ['hydraulic', 1], jaws: ['hydraulic', 0.88], star: ['hydraulic', 0.94], beads: ['hydraulic', 1.06], bloom: ['punch', 0.95], scissors: ['punch', 1.15], relay: ['air', 1.08], crane: ['air', 1], carousel: ['air', 0.92], mill: ['gears', 1], roller: ['gears', 0.88], oval: ['gears', 0.94], nails: ['air', 1.12], spiral: ['punch', 0.9], zipper: ['hydraulic', 1.02], wreckers: ['punch', 0.8], piano: ['air', 1.04] };
 
 // Instruments. inst: made in sound.js. key: steps up or down. up: how high the
 // small hits sing. road: the chords, one after the other.

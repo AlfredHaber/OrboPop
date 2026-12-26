@@ -22,13 +22,13 @@ const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0, smash
 // keeps the first one that is caught early and multiplies well.
 function bestKick(recipe) {
   let best = 0, score = -1e9;
-  const rolls = ['roller', 'oval'].includes(recipe.machine), tries = rolls ? 18 : 8, long = rolls ? 2.6 : 4.5;
+  const rolls = ['roller', 'oval'].includes(recipe.machine), slow = recipe.speed ?? recipe.pace, wait = Math.min(2.2, 1 / slow), tries = rolls ? 18 : 8, long = (rolls ? 2.6 : 4.5) * wait;
   for (let kick = 0; kick < tries; kick++) {
     const S = new Sim({ ...recipe, kick }, true); let first = 0;
-    while (S.t < long && (first || S.t < (rolls ? long : 1.7) || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
-    const s = Math.min(16, S.total) - (first ? Math.max(0, first - 1.6) * 12 : 100);
+    while (S.t < long && (first || S.t < (rolls ? long : 1.7 * wait) || kick === 0)) { S.step(); if (!first && S.crushes) first = S.t; }
+    const s = Math.min(16, S.total) - (first ? Math.max(0, first - 1.6 * wait) * 12 : 100);
     if (s > score) { score = s; best = kick; }
-    if (first && first < (rolls ? 2 : 1.7) && S.total >= (rolls ? 2 : 5)) break;
+    if (first && first < (rolls ? 2 : 1.7) * wait && S.total >= (rolls ? 2 : 5)) break;
   }
   return best;
 }
@@ -59,6 +59,7 @@ export class Sim {
     this.ring = 1; this.hole = 0; this.show = 1; this.ballShow = 1; this.swell = 1;
     this.tint = 0; this.crushes = 0; this.lastColor = -1; this.marks = new Set();
 
+    this.slow = recipe.speed ?? recipe.pace; // a slower machine needs more time, so the video gets longer
     this.shape = makeShape(recipe.shape, R); this.help = this.lag = 0;
     this.newMachine();
     this.measure();
@@ -67,9 +68,11 @@ export class Sim {
     if (CREATURES[recipe.ending]) {
       // These videos start with the ball already flying, exactly where the last one left it.
       this.invite = !bare; this.lastCatch = LAST_CATCH_CREATURE; this.fillTime -= 1.6; if (!recipe.lead) setLead(recipe);
-      for (let i = 0; i < recipe.lead; i++) this.step();
-    }
+      this.stretch(); for (let i = 0; i < recipe.lead; i++) this.step();
+    } else this.stretch();
   }
+
+  stretch() { const k = this.slow ** -0.8; this.fillTime *= k; this.lastCatch /= this.slow; this.latest = LATEST / this.slow; }
 
   // Same seed every time, so the scene at the end matches the first frame.
   newMachine() { this.rng = makeRng(this.recipe.seed ^ 0x9e3779b9); this.machine = createMachine(this.recipe, this); }
@@ -245,9 +248,9 @@ export class Sim {
     this.fill = clamp(total / this.max);
     // The machine speeds up as it fills, and catches up if it falls behind.
     const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.fillTime), 0.8));
-    this.rate = clamp(1.1 + Math.log(target / total), 0.7, this.t > this.fillTime - 2 ? 3 : 2.7) * (1 + 0.25 * this.fill);
+    this.rate = clamp(1.1 + Math.log(target / total), 0.7, this.t > this.fillTime - 2 ? 3 : 2.7) * (1 + 0.25 * this.fill) * this.slow;
     // Never longer than 30 seconds: past this point the balls it has grow to fit.
-    if (!this.brim && (total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? LATEST : this.lastCatch))) { this.brim = this.t; this.space = this.free; this.most = Math.max(this.recipe.ballSize * 1.7, 1.25 * Math.sqrt(this.free / (total * Math.PI * 0.97))); this.sound('brim'); }
+    if (!this.brim && (total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? this.latest : this.lastCatch))) { this.brim = this.t; this.space = this.free; this.most = Math.max(this.recipe.ballSize * 1.7, 1.25 * Math.sqrt(this.free / (total * Math.PI * 0.97))); this.sound('brim'); }
     if (this.brim) this.strain();
     // With few balls there is no pull at all, only bounces. A crowd gets a gentle
     // current, so the machine keeps finding balls and the video stays short.
@@ -256,7 +259,7 @@ export class Sim {
     if (this.frame === 8) this.kickOff();
     this.machine.update(this, DT * this.rate);
     // The last ones are out, twice as many as went in: that is one push too much.
-    if (this.fuse || (this.brim && this.t - this.brim > 4)) { this.boom(); return; }
+    if (this.fuse || (this.brim && this.t - this.brim > Math.min(10, 4 / this.slow))) { this.boom(); return; }
     this.moveColliders();
     if (this.brim) this.squeeze(); else this.steer();
     this.r += (this.radiusFor(total) - this.r) * (this.brim ? 0.22 : 0.15);
@@ -587,7 +590,7 @@ export class Sim {
   workOn(dt) {
     const { ending } = this.recipe;
     this.closing = this.tau > this.tEnd - 0.62; this.hungry = this.tau < (ending === 'flood' || ending === 'blackhole' ? 1.05 : this.tEnd - 1.1);
-    this.machine.update(this, dt * 1.25); this.moveColliders();
+    this.machine.update(this, dt * 1.25 * Math.max(0.5, this.slow)); this.moveColliders();
   }
   // Balls bump into the machine while they fly past.
   dodge() { if (!this.works) return; for (let i = 0; i < this.n; i++) this.rad[i] = this.r * this.size[i]; for (const c of this.cols) this.collide(c); }

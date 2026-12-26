@@ -14,7 +14,7 @@ const STYLES = ['steel', 'forge', 'neon', 'gold', 'glass'];
 const ENDINGS = ['blast', 'flood', 'blackhole', 'chain', 'smash']; // what Auto picks from; creatures are chosen by hand
 const CREATURES = ['monster', 'octopus', 'snake'];
 
-// walls: the arenas each machine works in.
+// walls: the arenas each machine works in. pace: how fast it moves by itself, 1 if not given.
 const MACHINES = {
   rams:     { label: 'Press', walls: ['square', 'square', 'circle'], captions: ['Hydraulic press vs bouncy balls', 'Crushed from every side'] },
   bloom:    { label: 'Bloom', walls: ['hex', 'circle'], captions: ['The steel flower eats every ball 🌸', 'It opens. It closes. It doubles.'] },
@@ -30,20 +30,26 @@ Object.assign(MACHINES, {
   star:     { label: 'Star press', walls: ['circle'], captions: ['Every wedge meets in the middle ⭐', 'How long can one ball dodge this?'] },
   roller:   { label: 'Rolling gears', walls: ['circle'], fixed: ['shape', 'bounce', 'rim'], captions: ['The gears never stop rolling ⚙️', 'One tiny ball vs four gears'] },
   oval:     { label: 'Oval gear', walls: ['circle'], fixed: ['shape', 'bounce', 'rim'], captions: ['It rolls over every single ball ⚙️', 'One gear. Too many balls.'] },
-  beads:    { label: 'Bead dance', walls: ['circle'], fixed: ['shape', 'bounce', 'ending'], captions: ['Every ring has its own rhythm ✨', 'Watch the shape fall apart and come back'] },
+  nails:    { label: 'Fingernails', walls: ['circle'], fixed: ['shape'], pace: 0.5, captions: ['These nails never let go 💅', 'They open. They close. It doubles.'] },
+  spiral:   { label: 'Spiral', walls: ['circle', 'hex'], captions: ['It winds up and lets go 🌀', 'Watch the spiral swallow them all'] },
+  zipper:   { label: 'Zipper', walls: ['circle', 'square'], captions: ['Every tooth fits perfectly 🤐', 'So satisfying when it closes'] },
+  wreckers: { label: 'Wrecking balls', walls: ['circle'], fixed: ['shape'], captions: ['Two wrecking balls, one tiny ball 💥', 'Do not stand in the middle'] },
+  piano:    { label: 'Piano press', walls: ['square'], fixed: ['shape'], captions: ['A piano that crushes every ball 🎹', 'Every key doubles the balls'] },
+  beads:    { label: 'Bead dance', walls: ['circle'], fixed: ['shape', 'bounce', 'ending', 'speed'], captions: ['Every ring has its own rhythm ✨', 'Watch the shape fall apart and come back'] },
 });
 const FIGURES = ['star', 'flower', 'heart', 'ninja'];
 
 // Everything that can be chosen by hand. Whatever is not chosen stays automatic.
 export const OPTIONS = [
   { key: 'machine', label: 'Machine', choices: Object.keys(MACHINES).map((id) => [id, MACHINES[id].label]) },
+  { key: 'speed', label: 'Machine speed', range: [20, 100, 5], about: 'How fast the machine moves', note: (v) => (!v ? 'Its own pace' : `Video about ${Math.round((18 * (v / 100) ** -0.85 + 7) / 5) * 5} s`) },
   ...PART_IDS.map((part) => ({ key: part, part, label: PARTS[part].label, only: (r) => part !== 'pop' || r.machine !== 'beads' })),
   { key: 'song', label: 'Song', only: usesSong, choices: SONG_LIST },
   { key: 'figure', label: 'Shape', only: (r) => r.machine === 'beads', choices: [['star', 'Star'], ['flower', 'Flower'], ['heart', 'Heart'], ['ninja', 'Ninja star']] },
   { key: 'shape', label: 'Walls', choices: [['square', 'Box'], ['hex', 'Hexagon'], ['circle', 'Circle']] },
   { key: 'rim', label: 'Border look', only: (r) => r.machine !== 'beads' && !MACHINES[r.machine].fixed?.includes('rim') && (r.shape === 'circle' || (r.anyWall && MACHINES[r.machine].walls.includes('circle'))), choices: [['line', 'Line'], ['gear', 'Gear ring']] },
   { key: 'border', label: 'Border', only: () => true, choices: [['steady', 'Steady'], ['shaky', 'Shaky']] },
-  { key: 'bounce', label: 'Bounce', range: [50, 100, 5] },
+  { key: 'bounce', label: 'Bounce', range: [50, 100, 5], about: 'Speed the balls keep when they hit a wall', note: (v) => (!v ? 'Slows as it fills' : v === 100 ? 'Never slows' : `Loses ${100 - v}% a hit`) },
   { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
   { key: 'style', label: 'Metal', choices: [['steel', 'Steel'], ['forge', 'Hot iron'], ['neon', 'Neon'], ['gold', 'Gold'], ['glass', 'Glass']] },
   { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
@@ -75,6 +81,7 @@ export function makeRecipe(seedText, machineId, picks = {}) {
   if (picks.colors) { recipe.colorName = picks.colors; recipe.colors = COLOR_SETS[COLOR_NAMES.indexOf(picks.colors)]; }
   if (picks.balls) { recipe.balls = picks.balls; recipe.ballSize = BALLS[picks.balls]; }
   if (picks.bounce && !info.fixed?.includes('bounce')) recipe.bounce = picks.bounce / 100;
+  recipe.speed = picks.speed && !info.fixed?.includes('speed') ? picks.speed / 100 : null; recipe.pace = info.pace || 1; // null = the machine's own pace
   if (machine === 'relay') recipe.fillTime -= 2; // claws catch smaller handfuls
   recipe.caption = `${rng.pick(info.captions)} ${machine === 'beads' ? 'Wait until they all land together 🤯' : "Wait until it's completely full 💥"}`;
   recipe.figure = picks.figure || makeRng(seed ^ 0x57a5).pick(FIGURES); recipe.song = picks.song || songOf(seed);

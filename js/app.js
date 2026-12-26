@@ -171,18 +171,18 @@ function drawOptions() {
     add(undefined, 'Auto');
     if (o.range) {
       const s = document.createElement('input'), out = document.createElement('output');
-      s.type = 'range'; [s.min, s.max, s.step] = o.range; s.setAttribute('aria-label', 'Speed the balls keep when they hit a wall');
-      s.oninput = () => sayBounce(+s.value); s.onchange = () => choose(o.key, +s.value);
+      s.type = 'range'; [s.min, s.max, s.step] = o.range; s.setAttribute('aria-label', o.about);
+      s.oninput = () => sayRange(o, +s.value); s.onchange = () => choose(o.key, +s.value);
       box.append(s, out);
     } else for (const [id, text] of o.choices) add(id, text);
   }
   for (const b of box.querySelectorAll('button')) { const on = b.dataset.value === String(mine[open] ?? ''); pressed(b, on); if (on && fresh) box.scrollLeft = b.offsetLeft - box.offsetLeft - (box.clientWidth - b.offsetWidth) / 2; }
-  if (o.range) { box.querySelector('input').value = mine[open] ?? 100; sayBounce(mine[open]); }
+  if (o.range) { box.querySelector('input').value = mine[open] ?? 100; sayRange(o, mine[open]); }
 }
-function sayBounce(v) {
+function sayRange(o, v) {
   const out = $('choices').querySelector('output'), note = document.createElement('small');
   out.textContent = v ? `${v}%` : 'Auto'; pressed($('choices').querySelector('button'), !v);
-  note.textContent = !v ? 'Slows as it fills' : v === 100 ? 'Never slows' : `Loses ${100 - v}% a hit`; out.append(note);
+  note.textContent = o.note(v); out.append(note);
 }
 
 // Cut off long sounds (like the boom) when the video changes.

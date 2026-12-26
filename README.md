@@ -7,9 +7,9 @@ full it crushes one more time, and the moment those balls double, everything exp
 Sometimes the machine breaks, sometimes it just keeps working while the balls fly.
 
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
-- 11 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears, oval gear), plus the bead dance: a thousand beads that all land together
+- 16 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears, oval gear, fingernails, spiral, zipper, wrecking balls, piano press), plus the bead dance: a thousand beads that all land together
 - 3 arenas (box, hexagon, circle), 5 metal styles, 8 endings (shatter breaks all the steel to pieces, three with a creature: monster, octopus, snake)
-- Choose the machine, sounds, walls, a thin line or a steel gear ring as border, a steady or shaky one, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
+- Choose the machine, how fast it moves (slower makes a longer video), sounds, walls, a thin line or a steel gear ring as border, a steady or shaky one, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
 - After a shuffle you see what was picked, and tap what you want to keep for the next one
 - Four sounds, each with its own on/off switch, samples, volume and your own files: background, pop, border and explosion
 - The number caught is different every time, and it always comes out doubled
@@ -87,7 +87,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | --- | --- |
 | `config.js` | Watermark and hashtags |
 | `js/recipe.js` | Picks each day's machine, style, colours and ending, and lists what can be chosen |
-| `js/machines.js` | The 11 machines |
+| `js/machines.js` | The 16 machines |
 | `js/beads.js` | The bead dance |
 | `js/shape.js` | The walls: box, hexagon, circle |
 | `js/sim.js` | Ball physics, timing, explosions |

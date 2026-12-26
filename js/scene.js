@@ -209,27 +209,29 @@ export class Scene {
     for (const p of arms) { const at = p.hinge || p.pts[0]; this.bolt(at[0], at[1], p.w * (p.hinge ? 0.72 : 0.5)); if (p.tip) this.bolt(...p.pts[1], p.w * 0.45); }
     const plates = parts.filter((p) => p.kind === 'plate');
     for (const p of plates) this.plate(p, heat, true);
+    const blades = parts.filter((p) => p.kind === 'blade'); for (const p of blades) this.blade(p, heat, true); for (const p of blades) if (p.hinge && p.hinge[0] !== this.lastHub) { this.lastHub = p.hinge[0]; this.bolt(...p.hinge, p.hub); } this.lastHub = null;
+    for (const p of parts) if (p.kind === 'weight') this.weight(p, heat, true);
     if (m.cog) this.cog(m.cog, heat);
     for (const [x, y, r, teeth, a, tall] of m.gears || []) this.gear(x, y, r, teeth, a, heat, tall);
     c.restore();
   }
 
-  path(pts, dx = 0, dy = 0) {
+  path(pts, dx = 0, dy = 0, sharp = false) {
     const { c } = this, last = pts.length - 1; c.beginPath(); c.moveTo(pts[0][0] + dx, pts[0][1] + dy);
     // Curved arms are drawn as true curves, straight ones keep their corners.
-    if (last > 6) for (let i = 1; i < last; i++) { const [x, y] = pts[i], [u, v] = pts[i + 1], end = i === last - 1; c.quadraticCurveTo(x + dx, y + dy, (end ? u : (x + u) / 2) + dx, (end ? v : (y + v) / 2) + dy); }
+    if (last > 6 && !sharp) for (let i = 1; i < last; i++) { const [x, y] = pts[i], [u, v] = pts[i + 1], end = i === last - 1; c.quadraticCurveTo(x + dx, y + dy, (end ? u : (x + u) / 2) + dx, (end ? v : (y + v) / 2) + dy); }
     else for (let i = 1; i <= last; i++) c.lineTo(pts[i][0] + dx, pts[i][1] + dy);
   }
 
   shadow(p) {
     const { c } = this, l = p.lift || 0; c.lineCap = c.lineJoin = 'round';
-    this.path(p.pts, 5 + 22 * l, 8 + 34 * l); c.lineWidth = p.w + 5; c.strokeStyle = `rgba(0,0,0,${0.42 - 0.16 * l})`; c.stroke();
+    this.path(p.pts, 5 + 22 * l, 8 + 34 * l, p.sharp); c.lineWidth = p.w + 5; c.strokeStyle = `rgba(0,0,0,${0.42 - 0.16 * l})`; c.stroke();
   }
 
   bar(p, heat) {
     const { c, style: s } = this, w = p.w, rod = p.kind === 'rod';
     c.save(); if (s.alpha) c.globalAlpha *= s.alpha; c.lineCap = rod ? 'butt' : 'round'; c.lineJoin = 'round';
-    const line = (width, col, dx = 0, dy = 0) => { this.path(p.pts, dx, dy); c.lineWidth = width; c.strokeStyle = col; c.stroke(); };
+    const line = (width, col, dx = 0, dy = 0) => { this.path(p.pts, dx, dy, p.sharp); c.lineWidth = width; c.strokeStyle = col; c.stroke(); };
     if (s.glow && !rod) { c.globalCompositeOperation = 'lighter'; line(w + 20, fade(s.glow, 0.2 + 0.25 * heat)); c.globalCompositeOperation = 'source-over'; }
     line(w + 4, s.edge); line(w - 1, rod ? mix(s.body, '#000000', 0.3) : s.body);
     line(w * 0.56, rod ? s.body : s.lit, -w * 0.08, -w * 0.12);
@@ -284,6 +286,34 @@ export class Scene {
     }
     for (const [x, y] of p.bolts || []) this.bolt(x, y, 9);
     c.restore();
+  }
+
+  // A curved blade: thick at the hinge, sharp at the tip, with a ridge along the middle.
+  blade(p, heat, cast) {
+    const { c, style: s } = this, n = p.pts.length, side = p.pts.map(([x, y], i) => { const [ax, ay] = p.pts[Math.max(0, i - 1)], [bx, by] = p.pts[Math.min(n - 1, i + 1)], l = Math.hypot(bx - ax, by - ay) || 1; return [-(by - ay) / l, (bx - ax) / l]; });
+    const row = (k, dx = 0, dy = 0) => p.pts.map(([x, y], i) => [x + side[i][0] * p.ws[i] * k + dx, y + side[i][1] * p.ws[i] * k + dy]), shape = (a, b) => { c.beginPath(); for (const [x, y] of a) c.lineTo(x, y); for (const [x, y] of b.reverse()) c.lineTo(x, y); c.closePath(); };
+    c.save(); c.lineJoin = c.lineCap = 'round'; if (cast) { shape(row(0.5, 7, 11), row(-0.5, 7, 11)); c.fillStyle = 'rgba(0,0,0,.42)'; c.fill(); }
+    if (s.alpha) c.globalAlpha *= s.alpha + 0.15; const all = () => shape(row(0.5), row(-0.5));
+    if (s.glow) { c.globalCompositeOperation = 'lighter'; all(); c.lineWidth = 15; c.strokeStyle = fade(s.glow, 0.2 + 0.25 * heat); c.stroke(); c.globalCompositeOperation = 'source-over'; }
+    all(); c.lineWidth = 4.5; c.strokeStyle = s.edge; c.stroke(); c.fillStyle = s.body; c.fill();
+    // The half that faces the lamp is bright, the other half is in the shade.
+    const [nx, ny] = side[n >> 1], up = nx * -0.5 + ny * -0.85 > 0 ? 1 : -1; shape(row(0.47 * up), row(0)); c.fillStyle = light(s.lit, s.glow ? 0.1 : 0.3); c.fill();
+    if (s.grain) { c.globalAlpha *= s.grain * 0.7; all(); c.fillStyle = this.grain; c.fill(); c.globalAlpha /= s.grain * 0.7; }
+    c.globalAlpha *= 0.75; c.beginPath(); for (const [x, y] of row(0.02 * up)) c.lineTo(x, y); c.lineWidth = 1.8; c.strokeStyle = s.shine; c.stroke(); c.globalAlpha /= 0.75;
+    if (heat > 0.03) { c.globalCompositeOperation = 'lighter'; all(); c.fillStyle = fade(s.glow || '#ff6a1c', 0.42 * heat); c.fill(); c.globalCompositeOperation = 'source-over'; }
+    c.restore();
+  }
+  // A heavy round weight of solid steel.
+  weight(p, heat, cast) {
+    const { c, style: s } = this, [x, y] = p.pts[0], r = p.w / 2, disc = (q, dx = 0, dy = 0) => { c.beginPath(); c.arc(x + dx, y + dy, q, 0, TAU); };
+    c.save(); if (cast) { disc(r, 8, 13); c.fillStyle = 'rgba(0,0,0,.45)'; c.fill(); } if (s.alpha) c.globalAlpha *= s.alpha + 0.2;
+    if (s.glow) { c.globalCompositeOperation = 'lighter'; disc(r); c.lineWidth = 18; c.strokeStyle = fade(s.glow, 0.2 + 0.25 * heat); c.stroke(); c.globalCompositeOperation = 'source-over'; }
+    const tone = (q, a, b) => { const g = c.createLinearGradient(x - q * 0.7, y - q * 0.75, x + q * 0.7, y + q * 0.75); g.addColorStop(0, a); g.addColorStop(0.5, s.body); g.addColorStop(1, b); return g; }, deep = mix(s.body, '#000000', 0.5), lit = light(s.lit, s.glow ? 0.1 : 0.3);
+    disc(r - 2); c.fillStyle = tone(r, lit, deep); c.fill(); c.lineWidth = 5; c.strokeStyle = s.edge; c.stroke(); disc(r * 0.8); c.fillStyle = tone(r, deep, lit); c.fill(); disc(r * 0.76); c.fillStyle = tone(r, s.lit, mix(s.body, '#000000', 0.3)); c.fill();
+    if (s.grain) { c.globalAlpha *= s.grain; disc(r - 3); c.fillStyle = this.grain; c.fill(); c.globalAlpha /= s.grain; }
+    disc(r - 6); c.lineWidth = 2; c.strokeStyle = s.shine; c.globalAlpha *= 0.45; c.stroke(); c.globalAlpha /= 0.45;
+    if (heat > 0.03) { c.globalCompositeOperation = 'lighter'; const g = c.createRadialGradient(x, y, r * 0.6, x, y, r); g.addColorStop(0, 'rgba(255,90,20,0)'); g.addColorStop(1, fade(s.glow || '#ff6a1c', 0.6 * heat)); disc(r); c.fillStyle = g; c.fill(); c.globalCompositeOperation = 'source-over'; }
+    for (let i = 0; i < 8; i++) this.bolt(x + Math.cos((i / 8) * TAU + 0.2) * r * 0.88, y + Math.sin((i / 8) * TAU + 0.2) * r * 0.88, 5.5); this.bolt(x, y, r * 0.2); c.restore();
   }
 
   gearPath(r, teeth, tall) {
@@ -344,7 +374,7 @@ export class Scene {
 
   debris(S) {
     const { c } = this; if (S.chunks) this.chunks(S);
-    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (d.part.kind === 'plate') this.plate(d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
+    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (this[{ plate: 'plate', blade: 'blade', weight: 'weight' }[d.part.kind]]) this[d.part.kind](d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
   }
 
   // ---- ring, light and explosions ------------------------------------------------------

@@ -33,7 +33,7 @@ class Chamber {
     // The last bite is slow and heavy: a third of it to close, the rest to crush.
     if (this.final) dt = (this.state === 'close' ? this.closeTime / 0.34 : this.crushTime / 0.66) / (60 * LAST_BITE);
     this.heat *= Math.exp(-5 * dt); this.ghost = Math.max(0, this.ghost - dt);
-    if (this.state === 'open') { this.q = 0; this.wait += dt; return; }
+    if (this.state === 'open') { this.q = 0; this.wait += dt / S.slow; return; } // slow steel, but no longer breaks
     if (this.state === 'close') {
       this.u += dt / this.closeTime; this.q = smooth(this.u);
       if (this.u >= 1) {
@@ -668,5 +668,192 @@ class Oval extends Roller {
   parts() { return []; }
 }
 
-const KINDS = { star: Star, roller: Roller, oval: Oval, bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
+// ---- 12. Fingernails: two fans of curved blades fold flat into the wall, then close towards each other ------------------------------------------------
+
+// Balls held between moving steel are carried along by it: place(q, item) says where one is when the machine is at q.
+const carry = (c, place) => { if (!c.batch) return; for (const it of c.batch.items) { it.at ||= place(1, null, it.x, it.y); [it.x, it.y] = place(Math.max(1, c.q), it.at); } };
+// With a crowd to handle, these machines work faster.
+const hurry = (S, k) => (S.closing || S.last ? 1 : 1 + k * clamp((S.n - 14) / 60));
+// A blade is widest a third of the way, and gets thinner towards its sharp tip.
+const blade = (pts, w0, w1, o) => ({ kind: 'blade', pts, ws: pts.map((_, i) => { const t = i / (pts.length - 1); return w1 + (w0 - w1) * (t < 0.34 ? 0.55 + 0.45 * Math.sin((t / 0.34) * Math.PI / 2) : Math.cos(((t - 0.34) / 0.66) * Math.PI / 2) ** 0.8); }), w: w0, ...o });
+const edges = (parts) => parts.filter((p) => p.kind === 'blade' && p.solid).flatMap((p) => p.pts.slice(1).map(([x, y], i) => ({ ax: p.pts[i][0], ay: p.pts[i][1], bx: x, by: y, r: (p.ws[i] + p.ws[i + 1]) / 4 })));
+
+class Nails extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.L = 470; this.count = 7; this.edge = R - 21; this.a = S.rng.pick([-0.95, -2.19]); this.start = [CX, CY];
+    for (const s of [0, Math.PI]) {
+      const a = this.a + s, px = CX + Math.cos(a) * this.edge, py = CY + Math.sin(a) * this.edge, dir = a + Math.PI, at = (r, q) => [px + Math.cos(dir + q) * r, py + Math.sin(dir + q) * r];
+      const c = new Chamber({ a, px, py, dir, at, cx: at(255, 0)[0], cy: at(255, 0)[1], axis: dir, firm: 1, room: 150, closeTime: 0.46, crushTime: 0.32, openTime: 0.5, press: () => [1, 1], vents: () => [[...at(this.L + 24, 0), dir, 520], [...at(300, 0.85), dir + 1.5, 640], [...at(300, -0.85), dir - 1.5, 640]] });
+      c.inside = (x, y) => this.within(c, x, y, 1); this.chambers.push(c);
+    }
+  }
+  // The angle of the outer blade at distance r from its hinge. Open, it follows the wall exactly.
+  // Closed, the blades stand apart like a peacock's tail, then every gap between two of them gets narrow.
+  spread(r, q) { const wall = Math.asin(r / (2 * this.edge)); return q <= 1 ? lerp(Math.PI / 2, 1.365, q) - wall : lerp(1.365 - wall, 0.42 - 0.07 * (r / this.L), q - 1); }
+  // Only the middle blade reaches the other hand, the next ones are shorter and shorter.
+  reach(i) { return this.L * (1 - 0.05 * i); }
+  within(c, x, y, q) { const dx = x - c.px, dy = y - c.py, r = Math.hypot(dx, dy); let f = Math.atan2(dy, dx) - c.dir; f = ((f + Math.PI) % TAU + TAU) % TAU - Math.PI; return r > 30 && r < this.reach(1) && Math.abs(f) < this.spread(r, q); }
+  update(S, dt) {
+    dt *= hurry(S, 0.3); const [a, b] = this.chambers, open = a.state === 'open' && b.state === 'open';
+    // Always both at once, like two hands. One ball about to be in reach is enough to start.
+    if (open && (S.ready || (!S.brim && a.wait > 0.16 && [a, b].some((c) => c.ready(S, 0.3, 0.75))))) for (const c of this.chambers) c.close(S);
+    for (const c of this.chambers) {
+      c.update(S, dt);
+      // The hand that is done first, or is empty, waits for the other one.
+      const other = c === a ? b : a; if (c.state === 'reopen' && other.state === 'crush') { c.q = c.from = Math.max(c.from, other.q); c.u = 0; }
+      carry(c, (q, it, x, y) => { if (!it) { const dx = x - c.px, dy = y - c.py; let f = Math.atan2(dy, dx) - c.dir; f = ((f + Math.PI) % TAU + TAU) % TAU - Math.PI; const r = Math.hypot(dx, dy); return [r, f / this.spread(r, 1)]; } return c.at(it[0], it[1] * this.spread(it[0], q)); });
+      // Folding back they pass over the balls, then they lie on the wall as a part of it.
+      c.firm = c.state === 'reopen' ? 0 : Math.min(1, c.firm + dt / 0.18);
+    }
+  }
+  holds(b, x, y) { return this.chambers.some((c) => c.batch === b && this.within(c, x, y, Math.max(1, c.q))); }
+  aimAt(S, i) { const [p, q] = this.chambers, c = S.n > 1 && i % 2 ? q : p; return [c.cx, c.cy]; }
+  want(S, x, y, i) { const c = this.chambers[i % 2]; if (slips(S, i, c.round, c.slip)) return null; return c.state === 'open' ? go(x, y, c.cx, c.cy, 760, 3.4 * (1 - 0.5 * S.fill)) : null; }
+  strain(S, u) { this.shiver = Math.sin(S.t * 47) * 0.012 * u; }
+  parts() {
+    return this.chambers.flatMap((c) => {
+      const open = clamp(1 - c.q), flat = open ** 2, out = this.beyond > 9 ? [{ kind: 'rod', w: 34, pts: [[c.px, c.py], [c.px - Math.cos(c.dir) * this.beyond, c.py - Math.sin(c.dir) * this.beyond]] }] : [];
+      // The inner blades first, so the outer ones close over them.
+      const half = (this.count - 1) / 2;
+      for (let i = 0; i <= half; i++) for (const s of i ? [-1, 1] : [1]) {
+        const k = s * lerp(i / half, 1 - 0.006 * (half - i), smooth(open)), shake = this.shiver * (i % 2 ? 1 : -1) * (1 - open), long = this.reach(i);
+        // The middle one has a gentle bow and passes its twin from the other side tip by tip.
+        const bow = (r) => (i ? 0 : (1 - smooth(open)) * (0.1 * Math.sin((Math.PI * r) / long) * (1 - 0.6 * clamp(c.q - 1)) - 0.012 * (r / long)));
+        const b = blade(Array.from({ length: 15 }, (_, j) => { const r = (long * j) / 14; return c.at(r, k * this.spread(r, c.q) + bow(r) + shake); }), 42, 3, { solid: c.firm > 0, firm: c.firm, hinge: [c.px, c.py], hub: 17, side: s });
+        // Lying down, the outside edge touches the wall over its whole length.
+        b.pts = b.pts.map(([x, y], j) => { const d = Math.hypot(x - CX, y - CY) || 1, m = lerp(1, (R - 1 - b.ws[j] / 2) / d, flat); return [CX + (x - CX) * m, CY + (y - CY) * m]; });
+        out.push(b);
+      }
+      return out;
+    });
+  }
+  colliders() { const parts = this.parts(), out = edges(parts); let i = 0; for (const p of parts) if (p.solid && p.kind === 'blade') for (let j = 1; j < p.pts.length; j++) out[i++].r *= p.firm; return out; }
+}
+
+// ---- 13. Spiral: curved blades wind up round a hub like a spring, then snap open -------------------------------------
+
+class Spiral extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.count = 4; this.hub = 44; this.base = S.rng.range(0, TAU); this.way = S.rng.sign(); this.start = [CX, CY - 350];
+    const c = new Chamber({ cx: CX, cy: CY, room: 170, closeTime: 0.32, crushTime: 0.28, openTime: 0.24, press: () => [1, 1], inside: (x, y) => { const d = Math.hypot(x - CX, y - CY); return d < 284 && d > this.hub; }, vents: () => this.gaps() }); this.chambers = [c];
+  }
+  reach(q) { return q <= 1 ? lerp(362, 292, q) : lerp(292, 132, q - 1); }
+  wind(q) { return q <= 1 ? lerp(0.55, 1.75, q) : lerp(1.75, 2.9, q - 1); }
+  gaps() { const c = this.chambers[0], r = this.reach(c.q) + 30; return Array.from({ length: this.count }, (_, i) => { const a = this.base + this.way * this.wind(c.q) + ((i + 0.5) * TAU) / this.count; return [CX + Math.cos(a) * r, CY + Math.sin(a) * r, a + 0.5 * this.way, 760]; }); }
+  update(S, dt) {
+    dt *= hurry(S, 0.75); const c = this.chambers[0]; this.base += this.way * dt * (c.state === 'open' ? 0.4 : 0.8); c.update(S, dt);
+    carry(c, (q, it, x, y) => { const f = (d) => (d - this.hub) / (this.reach(1) - this.hub); if (!it) { const d = Math.hypot(x - CX, y - CY); return [f(d), Math.atan2(y - CY, x - CX) - this.base - this.way * this.wind(1) * f(d)]; } const d = this.hub + 8 + it[0] * (this.reach(q) - this.hub - 14), a = this.base + it[1] + this.way * this.wind(q) * it[0]; return [CX + Math.cos(a) * d, CY + Math.sin(a) * d]; });
+    if (c.ready(S, 0.42, 0.42)) c.close(S);
+  }
+  holds(b, x, y) { return Math.hypot(x - CX, y - CY) < this.reach(Math.max(1, this.chambers[0].q)); }
+  get joints() { return [...super.joints, [this, 'base', TAU / this.count]]; }
+  aimAt() { return [CX, CY]; }
+  want(S, x, y, i) { const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return go(x, y, CX + (x - CX) * 2, CY + (y - CY) * 2, 200, 1); return c.state === 'open' ? go(x, y, CX, CY, 900, 4.6 * (1 - 0.6 * S.fill)) : null; }
+  strain(S, u) { this.shiver = Math.sin(S.t * 47) * 0.02 * u; }
+  parts() {
+    const c = this.chambers[0], far = this.reach(c.q), wind = this.wind(c.q) * this.way, n = 18;
+    return Array.from({ length: this.count }, (_, i) => blade(Array.from({ length: n + 1 }, (_, k) => { const t = k / n, d = lerp(this.hub * 0.6, far, t), a = this.base + this.shiver + (i * TAU) / this.count + wind * t; return [CX + Math.cos(a) * d, CY + Math.sin(a) * d]; }), 42, 5, { solid: c.ghost <= 0, hinge: [CX, CY], hub: this.hub, side: this.way }));
+  }
+  colliders() { return [{ ax: CX, ay: CY, bx: CX, by: CY, r: this.hub }, ...edges(this.parts())]; }
+}
+
+// ---- 14. Zipper: two rows of steel teeth that fit into each other exactly --------------------------------------------
+
+class Zipper extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.rim = S.shape.rim; this.free = S.shape.kind === 'circle'; this.H = 300; this.tall = 66; this.a = this.free ? S.rng.range(0, Math.PI) : S.rng.pick([0, Math.PI / 2]); this.from = this.next = this.a; this.turn = 1; this.way = S.rng.sign(); this.start = [CX, CY];
+    // Odd round the middle, so half a turn gives the same shape again.
+    this.pts = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => [[0, 1, -1, 1, 0, -1, 1, -1, 0][k + 4] * this.tall, (k * this.H) / 4]);
+    const c = new Chamber({ cx: CX, cy: CY, room: 160, closeTime: 0.32, crushTime: 0.28, openTime: 0.28, press: () => [1, 1], inside: (x, y) => this.within(x, y, 1), vents: () => [-1, 1].map((s) => [...this.world(0, s * (this.H + 26)), this.a + (s * Math.PI) / 2, 740]) }); this.chambers = [c];
+  }
+  local(x, y) { const c = Math.cos(this.a), s = Math.sin(this.a), dx = x - CX, dy = y - CY; return [dx * c + dy * s, dy * c - dx * s]; }
+  world(u, v) { const c = Math.cos(this.a), s = Math.sin(this.a); return [CX + u * c - v * s, CY + u * s + v * c]; }
+  gap(q) { return q <= 1 ? lerp(272, 118, q) : lerp(118, 20, q - 1); }
+  // The line of the teeth at height v.
+  line(v) { const f = clamp((v + this.H) / (this.H / 4), 0, 7.999), i = Math.floor(f); return lerp(this.pts[i][0], this.pts[i + 1][0], f - i); }
+  within(x, y, q) { const [u, v] = this.local(x, y); return Math.abs(v) < this.H - 4 && Math.abs(u - this.line(v)) < this.gap(q); }
+  update(S, dt) {
+    const c = this.chambers[0], was = c.state; c.update(S, dt); carry(c, (q, it, x, y) => { if (!it) { const [u, v] = this.local(x, y); return [(u - this.line(v)) / this.gap(1), v]; } return this.world(this.line(it[1]) + it[0] * Math.max(4, this.gap(q) - 14), it[1]); });
+    if (was === 'crush' && c.state === 'reopen') { this.from = this.a; this.next = this.a + (this.free ? this.way * S.rng.range(0.45, 1.3) : 0); this.turn = 0; if (this.free) S.sound('m-turn', 0.8, 0.8); }
+    if (this.turn < 1) { this.turn = Math.min(1, this.turn + dt / 0.42); this.a = lerp(this.from, this.next, smooth(this.turn)); }
+    if (this.turn >= 1 && c.state === 'open' && c.wait > 0.06 + 0.25 * (c.slip || 0)) c.close(S);
+  }
+  holds(b, x, y) { return this.within(x, y, Math.max(1, this.chambers[0].q)); }
+  get joints() { return [...super.joints, [this, 'a', Math.PI]]; }
+  aimAt() { return [CX, CY]; }
+  want(S, x, y, i) { const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return null; return c.state === 'open' || c.state === 'close' ? go(x, y, CX, CY, 420, 1.8 * (1 - 0.6 * S.fill)) : null; }
+  parts() {
+    const c = this.chambers[0], d = this.gap(c.q), out = [];
+    for (const s of [-1, 1]) {
+      const far = s * (R + Math.max(330, this.beyond));
+      for (const v of [-this.H / 2, this.H / 2]) out.push({ kind: 'rod', w: 26, pts: [this.world(s * d + this.line(v), v), this.world(far, v)] });
+      out.push({ kind: 'arm', w: T + 1, sharp: true, solid: c.ghost <= 0, pts: this.pts.map(([u, v]) => this.world(s * d + u, v)), hinge: this.world(s * d, 0) });
+    }
+    return out;
+  }
+}
+
+// ---- 15. Wrecking balls: two heavy steel weights swing down and smash into each other --------------------------------
+
+class Wreckers extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.D = 470; this.B = 146; this.a = -Math.PI / 2; this.px = CX + Math.cos(this.a) * 458; this.py = CY + Math.sin(this.a) * 458; this.start = [CX, CY];
+    const [cx, cy] = this.world(this.D * 0.95, 0), c = new Chamber({ cx, cy, room: 130, closeTime: 0.2, crushTime: 0.28, openTime: 0.3, press: () => [1, 1], inside: (x, y) => this.within(x, y, 1), vents: () => [[...this.world(this.D - this.B - 40, 0), this.a, 760], [...this.world(this.D + this.B + 6, 0), this.a + Math.PI, 420]] }); this.chambers = [c];
+  }
+  // Along the way down from the hinge, and across it.
+  world(v, u) { const c = Math.cos(this.a + Math.PI), s = Math.sin(this.a + Math.PI); return [this.px + v * c - u * s, this.py + v * s + u * c]; }
+  local(x, y) { const c = Math.cos(this.a + Math.PI), s = Math.sin(this.a + Math.PI), dx = x - this.px, dy = y - this.py; return [dx * c + dy * s, dy * c - dx * s]; }
+  swing(q) { return q <= 1 ? lerp(0.69, 0.64, q ** 2) : lerp(0.64, 0.325, q - 1); }
+  // Half the room between the weights at height v.
+  room(v, q) { const t = this.swing(q), y = v - this.D * Math.cos(t); return this.D * Math.sin(t) - Math.sqrt(Math.max(0, this.B ** 2 - y * y)); }
+  within(x, y, q) { const [v, u] = this.local(x, y), m = this.D * Math.cos(this.swing(q)); return Math.abs(v - m) < this.B - 4 && Math.abs(u) < this.room(v, q); }
+  update(S, dt) {
+    dt *= hurry(S, 1.1); const c = this.chambers[0]; c.update(S, dt);
+    carry(c, (q, it, x, y) => { const m = this.D * Math.cos(this.swing(q)); if (!it) { const [v, u] = this.local(x, y); return [v - m, u / Math.max(1, this.room(v, 1))]; } return this.world(m + it[0], it[1] * Math.max(2, this.room(m + it[0], q) - 6)); });
+    if (c.ready(S, 0.3, 0.3)) c.close(S);
+  }
+  holds(b, x, y) { return this.within(x, y, Math.max(1, this.chambers[0].q)); }
+  aimAt() { const c = this.chambers[0]; return [c.cx, c.cy]; }
+  want(S, x, y, i) { const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return null; return c.state === 'open' || c.state === 'close' ? go(x, y, c.cx, c.cy, 950, 5 * (1 - 0.5 * S.fill)) : null; }
+  strain(S, u) { this.shiver = Math.sin(S.t * 47) * 0.006 * u; }
+  parts() {
+    const c = this.chambers[0], t = this.swing(c.q), out = [{ kind: 'rod', w: 40, pts: [[this.px, this.py], this.world(-20 - this.beyond, 0)] }];
+    // The arms hang in front, the balls pass behind them.
+    for (const s of [-1, 1]) { const at = (r) => this.world(r * Math.cos(t + this.shiver), s * r * Math.sin(t + this.shiver)); out.push({ kind: 'arm', w: 20, pts: [at(0), at(this.D - this.B * 0.6)], hinge: at(0) }, { kind: 'weight', w: 2 * this.B, solid: c.ghost <= 0, pts: [at(this.D)] }); }
+    return out;
+  }
+  colliders() { const out = super.colliders(); for (const p of this.parts()) if (p.kind === 'weight' && p.solid) out.push({ ax: p.pts[0][0], ay: p.pts[0][1], bx: p.pts[0][0], by: p.pts[0][1], r: this.B }); return out; }
+}
+
+// ---- 16. Piano press: a row of presses from above and below, played like keys ----------------------------------------
+
+const TUNE = [0, 2, 4, 1, 3, 0, 4, 2, 1, 3, 4, 2, 0, 3, 1];
+class Piano extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.rim = S.shape.rim; this.half = S.shape.rim(0); this.count = 5; this.w = (2 * this.half - 8) / this.count; this.lip = 104; this.note = S.rng.int(0, 14); this.next = 0; this.start = [CX, CY];
+    for (let i = 0; i < this.count; i++) {
+      const x = CX - this.half + 4 + (i + 0.5) * this.w;
+      this.chambers.push(new Chamber({ i, cx: x, cy: CY, room: 90, closeTime: 0.27, crushTime: 0.24, openTime: 0.27, axis: 0, press: (d) => [1, 1 - 0.76 * d], inside: (X, Y) => Math.abs(X - x) < this.w / 2 && Math.abs(Y - CY) < this.lip, vents: () => [-1, 1].filter((s) => Math.abs(x + s * this.w - CX) < this.half).map((s) => [x + s * (this.w / 2 + 16), CY, s > 0 ? 0 : Math.PI, 620]) }));
+    }
+  }
+  update(S, dt) {
+    if (S.ready && this.chambers.every((c) => c.state === 'open')) for (const c of this.chambers) c.close(S);
+    for (const c of this.chambers) c.update(S, dt);
+    if (S.brim || S.closing) return; this.next -= dt; if (this.next > 0) return;
+    // The next key. With only a few balls it waits for one that has a ball under it.
+    const has = (c) => { let k = 0; for (let i = 0; i < S.n; i++) if (c.inside(S.x[i] + S.vx[i] * 0.2, S.y[i] + S.vy[i] * 0.2)) k++; return k; };
+    for (let k = 0; k < TUNE.length; k++) { const c = this.chambers[TUNE[(this.note + k) % TUNE.length]]; if (c.state !== 'open' || c.wait < 0.1) continue; if (S.phase === 'play' && S.n < 60 && !has(c)) continue; c.close(S); this.note = (this.note + k + 1) % TUNE.length; this.next = 0.24; return; }
+  }
+  aimAt(S, i) { return [S.x[i] + S.vx[i] * 0.2, CY]; }
+  want(S, x, y, i) { const c = this.chambers[clamp(Math.floor((x - CX + this.half) / this.w), 0, 4)]; return c.state === 'open' ? go(x, y, x + ((i % 7) - 3) * 30, CY, 480, 2 * (1 - 0.5 * S.fill)) : null; }
+  parts() {
+    const out = []; for (const c of this.chambers) for (const s of [-1, 1]) {
+      const y = CY + s * (c.q <= 1 ? lerp(this.half - 17, this.lip + 12, c.q) : lerp(this.lip + 12, 25, c.q - 1)), h = this.w / 2 - T / 2 - 4;
+      out.push({ kind: 'rod', w: 30, pts: [[c.cx, y], [c.cx, CY + s * (R + Math.max(330, this.beyond))]] }, { kind: 'arm', w: T, solid: c.ghost <= 0, pts: [[c.cx - h, y], [c.cx + h, y]], hinge: [c.cx, y] });
+    }
+    return out;
+  }
+}
+
+const KINDS = { nails: Nails, spiral: Spiral, zipper: Zipper, wreckers: Wreckers, piano: Piano, star: Star, roller: Roller, oval: Oval, bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
 export const createMachine = (recipe, S) => new KINDS[recipe.machine](recipe, S);
