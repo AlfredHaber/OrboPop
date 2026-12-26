@@ -10,7 +10,7 @@ and explodes.
 - 3 arenas (box, hexagon, circle), 5 metal styles, 7 endings (three with a creature: monster, octopus, snake)
 - Choose the machine, sound, walls, bounce, ball size, metal, colours and ending, or leave them on Auto
 - After a shuffle you see what was picked, and tap what you want to keep for the next one
-- 16 sound packs, from classic to weird, plus your own clips
+- 10 sound packs: classic, guess the song (12 melodies), song storm and 7 instruments, plus your own sounds and songs
 - The number caught is different every time, and it always comes out doubled
 - Every split gets a new colour
 - The end of each video joins its beginning, so it loops
@@ -47,9 +47,15 @@ Saving needs the `https://` address (or `localhost`). It does not work from a pl
 
 ## Use your own sounds
 
-Tap **Sound > My sounds > Add a sound**, pick an MP3 or WAV, and choose when it plays:
-every bounce, every split, when it is full, or at the explosion. Up to 8 clips of 8 seconds.
-They are kept on that phone or laptop only, never uploaded, so add them once on each device.
+Tap **Sound > My sounds > Add a sound or song** and pick an MP3, WAV or MP4 (from a video only its sound is used).
+Drag the two handles to choose where it starts and stops, up to 30 seconds. Then choose when it plays and how:
+
+- **Pile up**: every pop starts it again, on top of the last one, so it grows into a crowd
+- **Restart**: every pop cuts it and starts it again
+- **Keep going**: every pop plays a bit more of the song
+
+Up to 8 sounds. They are kept on that phone or laptop only, never uploaded, so add them once on each device.
+Use sounds you are allowed to post.
 
 ## Change the watermark
 
@@ -76,6 +82,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | `js/sound.js` | Makes every sound effect |
 | `js/packs.js` | Sound packs: which sound plays when |
 | `js/clips.js` | Your own sounds |
+| `js/cutter.js` | The screen where you cut a sound |
 | `js/video.js` | Starts the right kind of video |
 | `js/export.js`, `js/mp4.js` | Making the video file |
 | `js/app.js` | Buttons and preview |

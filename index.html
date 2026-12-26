@@ -85,8 +85,24 @@
       <h2>My sounds</h2>
       <p id="mineText"></p>
       <div id="clips" class="clips"></div>
-      <label class="save add">Add a sound<input id="addClip" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" multiple></label>
+      <label id="addFile" class="save add">Add a sound or song<input id="addClip" type="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.mp4"></label>
       <button id="mineDone" class="plain">Done</button>
+    </div>
+    <div id="cut" class="cut" hidden>
+      <h2 id="cutTitle"></h2>
+      <div class="wave"><canvas id="wave" aria-hidden="true"></canvas></div>
+      <label id="cutFar" class="far">Move through the song<input id="cutAt" type="range" min="0" step="0.1"></label>
+      <div class="ends">
+        <div><small>Start</small><button data-nudge="start -0.1" aria-label="Start earlier">−</button><b id="cutStart"></b><button data-nudge="start 0.1" aria-label="Start later">+</button></div>
+        <div><small>Stop</small><button data-nudge="stop -0.1" aria-label="Stop earlier">−</button><b id="cutStop"></b><button data-nudge="stop 0.1" aria-label="Stop later">+</button></div>
+      </div>
+      <button id="cutPlay" class="hear">Play this part</button>
+      <p id="cutLong" class="long"></p>
+      <label class="when">When it plays<select id="cutWhen"></select></label>
+      <div id="cutWays" class="ways" role="group" aria-label="What happens at the next pop"></div>
+      <p id="cutWay"></p>
+      <button id="cutSave" class="save">Use this sound</button>
+      <button id="cutCancel" class="plain">Cancel</button>
     </div>
     <div id="problem" hidden>
       <h2>The video was not saved</h2>

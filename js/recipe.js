@@ -1,5 +1,5 @@
 import { hashSeed, makeRng } from './util.js';
-import { PACKS, PACK_IDS } from './packs.js';
+import { PACKS, PACK_IDS, SONG_LIST, songOf, usesSong } from './packs.js';
 
 // A recipe is everything that makes one video different from another.
 
@@ -36,7 +36,8 @@ const FIGURES = ['star', 'flower', 'heart', 'ninja'];
 export const OPTIONS = [
   { key: 'machine', label: 'Machine', choices: Object.keys(MACHINES).map((id) => [id, MACHINES[id].label]) },
   { key: 'sound', label: 'Sound', choices: [['mine', 'My sounds'], ...PACK_IDS.map((id) => [id, PACKS[id].label])] },
-  { key: 'figure', label: 'Shape', only: 'beads', choices: [['star', 'Star'], ['flower', 'Flower'], ['heart', 'Heart'], ['ninja', 'Ninja star']] },
+  { key: 'song', label: 'Song', only: (r) => usesSong(r.sound), choices: SONG_LIST },
+  { key: 'figure', label: 'Shape', only: (r) => r.machine === 'beads', choices: [['star', 'Star'], ['flower', 'Flower'], ['heart', 'Heart'], ['ninja', 'Ninja star']] },
   { key: 'shape', label: 'Walls', choices: [['square', 'Box'], ['hex', 'Hexagon'], ['circle', 'Circle']] },
   { key: 'bounce', label: 'Bounce', range: [50, 100, 5] },
   { key: 'balls', label: 'Balls', choices: [['small', 'Small'], ['medium', 'Medium'], ['big', 'Big']] },
@@ -44,8 +45,8 @@ export const OPTIONS = [
   { key: 'colors', label: 'Colors', choices: [['bright', 'Bright'], ['soft', 'Soft'], ['deep', 'Deep']] },
   { key: 'ending', label: 'Ending', choices: [['blast', 'Blast'], ['flood', 'Bubble pop'], ['blackhole', 'Black hole'], ['chain', 'Chain'], ['monster', 'Monster'], ['octopus', 'Octopus'], ['snake', 'Snake']] },
 ];
-// Not every choice makes sense for every machine.
-export const fits = (o, machine) => (o.only ? o.only === machine : !MACHINES[machine].fixed?.includes(o.key));
+// Not every choice makes sense for every video.
+export const fits = (o, r) => (o.only ? o.only(r) : !MACHINES[r.machine].fixed?.includes(o.key));
 const BALLS = { small: 11.6, medium: 13.5, big: 17 };
 const COLOR_NAMES = ['bright', 'soft', 'deep'];
 
@@ -69,7 +70,7 @@ export function makeRecipe(seedText, machineId, picks = {}) {
   if (picks.bounce && !info.fixed?.includes('bounce')) recipe.bounce = picks.bounce / 100;
   if (machine === 'relay') recipe.fillTime -= 2; // claws catch smaller handfuls
   recipe.caption = `${rng.pick(info.captions)} ${machine === 'beads' ? 'Wait until they all land together 🤯' : "Wait until it's completely full 💥"}`;
-  recipe.figure = picks.figure || makeRng(seed ^ 0x57a5).pick(FIGURES); recipe.sound = picks.sound || 'classic';
+  recipe.figure = picks.figure || makeRng(seed ^ 0x57a5).pick(FIGURES); recipe.sound = picks.sound || 'classic'; recipe.song = picks.song || songOf(seed);
   return recipe;
 }
 
@@ -84,4 +85,4 @@ export function dailyRecipe(dateKey, slot, shuffle = 0, picks = {}) {
 }
 
 // The caption you can copy after saving.
-export const captionOf = (r) => `${r.caption}${r.sound === 'song' ? ' Can you guess the song? 🎵' : r.sound === 'classic' ? '' : ' Sound on 🔊'}`;
+export const captionOf = (r) => `${r.caption}${usesSong(r.sound) ? ' Can you guess the song? 🎵' : r.sound === 'classic' ? '' : ' Sound on 🔊'}`;

@@ -3,83 +3,141 @@ import { makeRng } from './util.js';
 // Sound packs. The video sends out small events ("a ball hit a wall", "the
 // machine crushed something", "it is full"). A pack says what each one sounds like.
 //
-//   use    sounds to pick from (made in sound.js)
-//   gain   how loud
-//   gap    seconds before the same thing may be heard again
-//   rate   pitch, or 'follow' to keep the pitch of the video
-//   song   every hit plays the next note of a melody
-//   null   silent. Anything not listed keeps its normal sound.
+//   classic  the normal sounds
+//   song     every hit plays the next note of a melody
+//   storm    every pop starts the melody again, on top of the last one
+//   music    every hit plays a note that fits, every pop a chord
+//
+// inst: instrument (made in sound.js). key: steps up or down. up: how high the
+// small hits sing. road: the chords, one after the other.
 
-const quiet = { servo: null, tick: null, drop: null };
-const hits = (use, o = {}) => ({ use, gain: 0.6, gap: 0.09, ...o });
-
+const I = [0, 4, 7, 12], VI = [-3, 0, 4, 9], IV = [-7, 0, 5, 9], V = [-5, 2, 7, 11], III = [-8, -1, 4, 7];
 export const PACKS = {
-  classic: { label: 'Classic', map: {} },
-  kisses: { label: 'Kisses', map: { ...quiet, bounce: hits(['kiss', 'kiss2']), tick: hits(['kiss', 'kiss2'], { gain: 0.4, gap: 0.11 }), clank: { use: ['smooch'], gain: 0.7, gap: 0.3 }, crunch: null, burst: { use: ['mwah', 'mwah2'], gain: 0.8, gap: 0.35 }, chime: null, pop: hits(['kiss2'], { gain: 0.35 }), riser: { use: ['bigkiss'], gain: 1 }, bead: hits(['kiss', 'kiss2'], { gain: 0.45, gap: 0.05, rate: 'follow' }) } },
-  people: { label: 'Tiny people', map: { ...quiet, bounce: hits(['ow', 'ah', 'oh']), tick: hits(['ow', 'ah', 'oh'], { gain: 0.38, gap: 0.1 }), clank: { use: ['uhoh'], gain: 0.6, gap: 0.7 }, burst: { use: ['wee', 'yay'], gain: 0.65, gap: 0.35 }, pop: null, riser: { use: ['crowd'], gain: 1 }, bead: hits(['ah', 'oh'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  censored: { label: 'Censored', map: { ...quiet, bounce: hits(['grunt', 'grunt2'], { gap: 0.12 }), tick: hits(['grunt', 'grunt2'], { gain: 0.36, gap: 0.14 }), clank: { use: ['mumble', 'mumble2', 'mumble3'], gain: 0.8, gap: 1.0 }, burst: { use: ['bleep'], gain: 0.42, gap: 0.5 }, chime: null, riser: { use: ['rant'], gain: 1 }, bead: hits(['grunt', 'grunt2'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  farts: { label: 'Farts', map: { ...quiet, bounce: hits(['fart', 'fart2']), tick: hits(['fart', 'fart2'], { gain: 0.36, gap: 0.12 }), burst: { use: ['fart3', 'fart4'], gain: 0.75, gap: 0.4 }, chime: null, riser: { use: ['bigfart'], gain: 1 }, bead: hits(['fart', 'fart2'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  burps: { label: 'Hungry', map: { ...quiet, bounce: hits(['slurp', 'gulp']), tick: hits(['slurp', 'gulp'], { gain: 0.4, gap: 0.12 }), clank: { use: ['bite'], gain: 0.8, gap: 0.15 }, burst: { use: ['burp', 'burp2'], gain: 0.75, gap: 0.45 }, chime: null, riser: { use: ['bigburp'], gain: 1 }, bead: hits(['gulp', 'slurp'], { gain: 0.45, gap: 0.05, rate: 'follow' }) } },
-  cats: { label: 'Cats', map: { ...quiet, bounce: hits(['mew', 'mew2'], { gap: 0.12 }), tick: hits(['mew', 'mew2'], { gain: 0.36, gap: 0.14 }), clank: { use: ['hiss'], gain: 0.35, gap: 0.6 }, burst: { use: ['meow', 'meow2'], gain: 0.7, gap: 0.4 }, chime: null, riser: { use: ['yowl'], gain: 1 }, bead: hits(['mew', 'mew2'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  goats: { label: 'Goats', map: { ...quiet, bounce: hits(['baa'], { gap: 0.16 }), tick: hits(['baa'], { gain: 0.36, gap: 0.17 }), burst: { use: ['goat', 'goat2'], gain: 0.75, gap: 0.45 }, chime: null, riser: { use: ['biggoat'], gain: 1 }, bead: hits(['baa'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  giggles: { label: 'Giggles', map: { ...quiet, bounce: hits(['ha', 'he']), tick: hits(['ha', 'he'], { gain: 0.38, gap: 0.1 }), burst: { use: ['giggle', 'giggle2'], gain: 0.7, gap: 0.45 }, chime: null, riser: { use: ['evil'], gain: 1 }, bead: hits(['ha', 'he'], { gain: 0.42, gap: 0.05, rate: 'follow' }) } },
-  duck: { label: 'Rubber duck', map: { ...quiet, bounce: hits(['squeak', 'squeak2']), tick: hits(['squeak', 'squeak2'], { gain: 0.35, gap: 0.1 }), burst: { use: ['quack', 'quack2'], gain: 0.7, gap: 0.3 }, chime: null, riser: { use: ['bigduck'], gain: 0.9 }, bead: hits(['squeak', 'squeak2'], { gain: 0.4, gap: 0.05, rate: 'follow' }) } },
-  pipe: { label: 'Metal pipe', map: { ...quiet, bounce: hits(['pipe', 'pipe2'], { gain: 0.5, gap: 0.12 }), tick: hits(['pipe2'], { gain: 0.3, gap: 0.16 }), burst: { use: ['pipes'], gain: 0.75, gap: 0.5 }, chime: null, bead: hits(['pipe2'], { gain: 0.36, gap: 0.05, rate: 'follow' }), boom: { use: ['boom', 'pipes'], all: true, gain: 1 } } },
-  cartoon: { label: 'Cartoon', map: { ...quiet, bounce: hits(['boing', 'boing2']), tick: hits(['bonk', 'boing2'], { gain: 0.38, gap: 0.1 }), clank: { use: ['bonk'], gain: 0.7, gap: 0.15 }, burst: { use: ['splat', 'zip'], gain: 0.7, gap: 0.3 }, chime: null, riser: { use: ['slideup'], gain: 0.8 }, bead: hits(['boing2', 'bonk'], { gain: 0.45, gap: 0.05, rate: 'follow' }) } },
-  arcade: { label: 'Arcade', map: { ...quiet, bounce: hits(['blip', 'jump']), tick: hits(['blip'], { gain: 0.3, gap: 0.08 }), clank: { use: ['zap'], gain: 0.4, gap: 0.2 }, crunch: null, burst: { use: ['coin', 'power'], gain: 0.5, gap: 0.25 }, chime: null, riser: { use: ['alarm'], gain: 0.7 }, boom: { use: ['boom', 'gameover'], all: true, gain: 0.9 }, bead: hits(['blip'], { gain: 0.36, gap: 0.04, rate: 'follow' }) } },
-  song: { label: 'Guess the song', map: { ...quiet, bounce: { song: true, gain: 0.75, gap: 0.11 }, tick: { song: true, gain: 0.62, gap: 0.13 }, bead: { song: true, gain: 0.7, gap: 0.1 }, clank: { use: ['clank'], gain: 0.3, gap: 0.2 }, crunch: null, burst: { song: true, gain: 0.8, gap: 0.11 }, chime: null, pop: null } },
-  water: { label: 'Underwater', map: { ...quiet, bounce: hits(['bloop', 'bloop2']), tick: hits(['bloop', 'bloop2'], { gain: 0.42, gap: 0.07 }), clank: { use: ['thud'], gain: 0.5, gap: 0.1 }, burst: { use: ['bubbles'], gain: 0.8, gap: 0.25 }, chime: null, riser: { use: ['drain'], gain: 1 }, bead: hits(['bloop', 'bloop2'], { gain: 0.5, gap: 0.04, rate: 'follow' }) } },
-  aliens: { label: 'Aliens', map: { ...quiet, bounce: hits(['zorp', 'zorp2']), tick: hits(['zorp', 'zorp2'], { gain: 0.34, gap: 0.1 }), clank: { use: ['zap'], gain: 0.4, gap: 0.2 }, burst: { use: ['alien', 'alien2'], gain: 0.7, gap: 0.4 }, chime: null, riser: { use: ['ufo'], gain: 0.9 }, bead: hits(['zorp', 'zorp2'], { gain: 0.4, gap: 0.05, rate: 'follow' }) } },
+  classic: { label: 'Classic' },
+  song: { label: 'Guess the song' },
+  storm: { label: 'Song storm' },
+  musicbox: { label: 'Music box', music: { inst: 'musicbox', key: 0, up: 0, gain: 0.6, road: [I, VI, IV, V] } },
+  kalimba: { label: 'Kalimba', music: { inst: 'kalimba', key: 2, up: 12, gain: 0.72, road: [I, IV, VI, V] } },
+  marimba: { label: 'Marimba', music: { inst: 'marimba', key: -3, up: 12, gain: 0.78, road: [VI, IV, I, V] } },
+  harp: { label: 'Harp', music: { inst: 'harp', key: 5, up: 12, gain: 0.72, road: [I, III, IV, V] } },
+  handpan: { label: 'Handpan', music: { inst: 'handpan', key: -5, up: 12, gain: 0.7, road: [VI, I, III, IV] } },
+  crystal: { label: 'Crystal', music: { inst: 'crystal', key: 3, up: 0, gain: 0.55, road: [IV, I, V, VI] } },
+  dream: { label: 'Dream', music: { inst: 'dream', key: -2, up: 12, gain: 0.66, road: [IV, V, VI, I] } },
 };
 export const PACK_IDS = Object.keys(PACKS);
 
-// Old melodies that belong to everyone, as steps above middle C.
+// Old melodies that belong to everyone, as steps above middle C. beats and speed
+// give the rhythm of the opening, which is all that the storm plays.
 const SONGS = {
-  'Für Elise': [16, 15, 16, 15, 16, 11, 14, 12, 9, 0, 4, 9, 11, 4, 8, 11, 12, 4, 16, 15, 16, 15, 16, 11, 14, 12, 9, 0, 4, 9, 11, 4, 12, 11, 9],
-  'In the Hall of the Mountain King': [9, 11, 12, 14, 16, 12, 16, 15, 11, 15, 14, 10, 14, 9, 11, 12, 14, 16, 12, 16, 21, 19, 16, 12, 16, 19],
-  'Ode to Joy': [4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 4, 2, 2, 4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 2, 0, 0],
-  'Twinkle Twinkle': [0, 0, 7, 7, 9, 9, 7, 5, 5, 4, 4, 2, 2, 0, 7, 7, 5, 5, 4, 4, 2, 7, 7, 5, 5, 4, 4, 2],
-  'Jingle Bells': [4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 4, 2, 2, 4, 2, 7],
+  elise: { label: 'Für Elise', notes: [16, 15, 16, 15, 16, 11, 14, 12, 9, 0, 4, 9, 11, 4, 8, 11, 12, 4, 16, 15, 16, 15, 16, 11, 14, 12, 9, 0, 4, 9, 11, 4, 12, 11, 9], beats: [1, 1, 1, 1, 1, 1, 1, 1, 4], speed: 0.18 },
+  king: { label: 'Mountain King', notes: [9, 11, 12, 14, 16, 12, 16, 15, 11, 15, 14, 10, 14, 9, 11, 12, 14, 16, 12, 16, 21, 19, 16, 12, 16, 19], beats: [1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 2], speed: 0.17 },
+  joy: { label: 'Ode to Joy', notes: [4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 4, 2, 2, 4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 2, 0, 0], beats: [1, 1, 1, 1, 1, 1, 1, 2], speed: 0.28 },
+  twinkle: { label: 'Twinkle Twinkle', notes: [0, 0, 7, 7, 9, 9, 7, 5, 5, 4, 4, 2, 2, 0, 7, 7, 5, 5, 4, 4, 2, 7, 7, 5, 5, 4, 4, 2], beats: [1, 1, 1, 1, 1, 1, 2], speed: 0.3 },
+  bells: { label: 'Jingle Bells', notes: [4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 4, 2, 2, 4, 2, 7], beats: [1, 1, 2, 1, 1, 2, 1, 1, 1.5, 0.5, 3], speed: 0.18 },
+  birthday: { label: 'Happy Birthday', notes: [0, 0, 2, 0, 5, 4, 0, 0, 2, 0, 7, 5, 0, 0, 12, 9, 5, 4, 2, 10, 10, 9, 5, 7, 5], beats: [0.75, 0.25, 1, 1, 1, 2], speed: 0.42 },
+  cancan: { label: 'Can-Can', notes: [0, 2, 5, 4, 2, 7, 7, 7, 9, 4, 5, 2, 2, 2, 5, 4, 2, 0, 12, 11, 9, 7, 5, 4, 2], beats: [4, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2, 2], speed: 0.13 },
+  jacques: { label: 'Frère Jacques', notes: [0, 2, 4, 0, 0, 2, 4, 0, 4, 5, 7, 4, 5, 7, 7, 9, 7, 5, 4, 0, 7, 9, 7, 5, 4, 0, 0, -5, 0, 0, -5, 0], beats: [1, 1, 1, 1, 1, 1, 1, 1], speed: 0.29 },
+  turkish: { label: 'Turkish March', notes: [11, 9, 8, 9, 12, 14, 12, 11, 12, 16, 17, 16, 15, 16, 23, 21, 20, 21, 23, 21, 20, 21, 24], beats: [1, 1, 1, 1, 4, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3], speed: 0.115 },
+  fifth: { label: "Beethoven's Fifth", notes: [7, 7, 7, 3, 5, 5, 5, 2, 7, 7, 7, 3, 8, 8, 8, 7, 15, 15, 15, 12], beats: [1, 1, 1, 5, 1, 1, 1, 5], speed: 0.17 },
+  swan: { label: 'Swan Lake', notes: [16, 9, 11, 12, 14, 16, 12, 16, 12, 16, 9, 12, 9, 5, 12, 9], beats: [4, 1, 1, 1, 1, 3, 1, 3, 1, 3], speed: 0.16 },
+  entertainer: { label: 'The Entertainer', notes: [2, 3, 4, 12, 4, 12, 4, 12, 12, 14, 15, 16, 12, 14, 16, 11, 14, 12], beats: [1, 1, 1, 2, 1, 2, 1, 4], speed: 0.17 },
 };
-export const songOf = (seed) => Object.keys(SONGS)[seed % 5];
+export const SONG_LIST = Object.entries(SONGS).map(([id, s]) => [id, s.label]);
+export const songOf = (seed) => SONG_LIST[seed % SONG_LIST.length][0];
+export const usesSong = (sound) => sound === 'song' || sound === 'storm';
+// When each note of the opening plays: [seconds, steps], and how long it lasts.
+export function opening(id) { const s = SONGS[id], notes = []; let t = 0; s.beats.forEach((b, i) => { notes.push([t, s.notes[i]]); t += b * s.speed; }); return { notes, seconds: t + 0.35 }; }
 
-// Your own sounds: when each one may play.
-export const MOMENTS = { bounce: 'Every bounce', split: 'Every split', full: 'When it is full', boom: 'At the explosion' };
+// Your own sounds: when each one may play, and how it behaves when pops pile up.
+export const MOMENTS = { split: 'Every pop', hit: 'Every pop and bounce', bounce: 'Every bounce', full: 'When it is full', boom: 'At the explosion' };
+export const WAYS = {
+  stack: ['Pile up', 'Every pop starts it again, on top of the last one.'],
+  restart: ['Restart', 'Every pop cuts it and starts it again.'],
+  flow: ['Keep going', 'Every pop plays a bit more of the song.'],
+};
+const AT = { bounce: ['bounce', 'hit'], tick: ['bounce', 'hit'], bead: ['bounce', 'hit', 'split'], burst: ['split', 'hit'], riser: ['full'], boom: ['boom'] };
+// Kept quiet so that only the chosen sound is heard.
+const SMALL = new Set(['servo', 'tick', 'drop', 'bounce', 'clank', 'crunch', 'chime', 'pop', 'burst', 'stretch', 'bead', 'thud', 'sparkle', 'draw', 'jam']);
+const PENTA = [0, 2, 4, 7, 9];
+const step = (n) => PENTA[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5);
 
 // Turns the events of one video into sounds, always the same way for the same
 // video, so the saved file sounds exactly like the preview.
 export class Director {
   constructor(recipe, clips = []) {
-    this.recipe = recipe; this.clips = recipe.sound === 'mine' ? clips : []; this.map = (PACKS[recipe.sound] || PACKS.classic).map;
-    this.rng = makeRng(recipe.seed ^ 0xb0b); this.last = {}; this.note = 0; this.song = SONGS[songOf(recipe.seed)];
+    this.recipe = recipe; this.music = PACKS[recipe.sound]?.music; this.rng = makeRng(recipe.seed ^ 0xb0b); this.last = {}; this.note = 0;
+    this.clips = recipe.sound === 'mine' ? clips : recipe.sound === 'storm' ? [{ name: `tune-${recipe.song}`, when: 'split', how: 'stack', seconds: opening(recipe.song).seconds }] : [];
+    this.alone = this.clips.some((c) => ['split', 'hit', 'bounce'].includes(c.when));
+    this.pops = 0; this.turn = 0; this.live = []; this.heads = {}; this.chord = -1; this.walk = 5;
   }
   // All sounds this video can need, besides the normal ones.
-  static needs(recipe) { const out = new Set(); for (const r of Object.values((PACKS[recipe.sound] || PACKS.classic).map)) { for (const n of r?.use || []) out.add(n); if (r?.song) out.add('piano'); } return [...out]; }
+  static needs(recipe) { const m = PACKS[recipe.sound]?.music; return m ? [m.inst, 'swell'] : recipe.sound === 'song' ? ['piano'] : recipe.sound === 'storm' ? [`tune-${recipe.song}`] : []; }
 
   wait(key, t, gap) { if (t - (this.last[key] ?? -9) < gap) return true; this.last[key] = t; return false; }
 
   play(events, t) {
     const out = [];
     for (const e of events) {
-      if (this.clips.length) { this.own(e, t, out); continue; }
-      const r = this.map[e.name];
-      if (r === undefined) { out.push(e); continue; }
-      if (r === null || this.wait(e.name === 'tick' ? 'bounce' : e.name, t, r.gap || 0)) continue;
-      const gain = r.gain * (0.7 + 0.5 * Math.min(1, e.gain));
-      if (r.song) { out.push({ name: 'piano', gain, rate: 2 ** (this.song[this.note++ % this.song.length] / 12), pan: e.pan * 0.4 }); continue; }
-      const rate = r.rate === 'follow' ? e.rate : e.name === 'riser' || e.name === 'boom' ? 1 : 0.86 + 0.28 * this.rng.f();
-      for (const name of r.all ? r.use : [r.use[Math.floor(this.rng.f() * r.use.length)]]) out.push({ name, gain, rate, pan: e.pan });
+      if (this.clips.length) this.own(e, t, out);
+      else if (this.music) this.tune(e, t, out);
+      else if (this.recipe.sound === 'song') this.melody(e, t, out);
+      else out.push(e);
     }
     return out;
   }
 
-  // Own sounds replace the normal ones only at the moments they were chosen for.
+  melody(e, t, out) {
+    const gain = { bounce: 0.75, tick: 0.62, bead: 0.7, burst: 0.8 }[e.name], { notes } = SONGS[this.recipe.song];
+    if (gain) { if (!this.wait(e.name === 'tick' ? 'bounce' : e.name, t, e.name === 'tick' ? 0.13 : 0.11)) out.push({ name: 'piano', gain: gain * (0.7 + 0.5 * Math.min(1, e.gain)), rate: 2 ** (notes[this.note++ % notes.length] / 12), pan: e.pan * 0.4 }); return; }
+    if (e.name === 'clank') out.push({ ...e, gain: e.gain * 0.35 }); else if (!SMALL.has(e.name) || e.name === 'jam' || e.name === 'thud') out.push(e);
+  }
+
+  // Everything stays inside one key, so any mix of hits sounds right together.
+  tune(e, t, out) {
+    const m = this.music, sing = (n, gain, delay = 0, pan = 0) => out.push({ name: m.inst, gain: m.gain * gain, rate: 2 ** ((n + m.key) / 12), pan, delay });
+    if (e.name === 'bounce' || e.name === 'tick') {
+      if (this.wait('hit', t, e.name === 'tick' ? 0.12 : 0.08)) return;
+      this.walk += this.rng.pick([-2, -1, 1, 1, 2]); if (this.walk > 9) this.walk = 6; if (this.walk < 0) this.walk = 3;
+      sing(step(this.walk) + m.up, e.name === 'tick' ? 0.42 : 0.62, 0, e.pan * 0.6);
+    } else if (e.name === 'bead') {
+      if (this.wait('bead', t, 0.04)) return;
+      const n = 12 * Math.log2(e.rate); let best = 0; for (let k = -10; k < 16; k++) if (Math.abs(step(k) - n) < Math.abs(step(best) - n)) best = k;
+      sing(step(best), 0.55 * (0.6 + 0.4 * Math.min(1, e.gain)), 0, e.pan * 0.6);
+    } else if (e.name === 'burst') {
+      if (this.wait('chord', t, 0.1)) return;
+      if (!this.wait('road', t, 0.7)) this.chord++;
+      const c = m.road[this.chord % m.road.length]; c.forEach((n, i) => sing(n + (i || m.up ? 0 : -12), 0.85 - 0.08 * i, i * 0.045, (i - 1.5) * 0.2));
+      sing(c[1 + (this.chord % 3)] + 12, 0.6, 0.19, e.pan * 0.4);
+    } else if (e.name === 'riser') out.push({ name: 'swell', gain: 0.9, rate: 2 ** (m.key / 12), pan: 0 });
+    else if (e.name === 'boom') { out.push(e); [-12, 0, 4, 7, 12, 16, 19, 24].forEach((n, i) => sing(n, 0.9, 0.05 + i * 0.05, (i - 3.5) * 0.15)); }
+    else if (e.name === 'clank' || e.name === 'thud') { if (!this.wait('low', t, 0.12)) out.push({ ...e, name: 'thud', gain: e.gain * 0.35 }); }
+    else if (!SMALL.has(e.name) && e.name !== 'crack') out.push(e);
+  }
+
+  // Own sounds. The small noises go quiet, so everyone hears the sound itself.
   own(e, t, out) {
-    const when = { bounce: 'bounce', tick: 'bounce', bead: 'bounce', burst: 'split', riser: 'full', boom: 'boom' }[e.name], fit = this.clips.filter((c) => c.when === when);
-    if (!fit.length) { out.push(e); return; }
-    const c = fit[Math.floor(this.rng.f() * fit.length)];
-    // Long clips finish most of what they are saying before they start again.
-    if (this.wait(when, t, Math.min(1.6, Math.max(0.14, c.seconds * 0.7)))) return;
-    out.push({ name: c.name, gain: when === 'bounce' ? 0.65 : 0.95, rate: e.name === 'bead' ? e.rate : 1, pan: e.pan * 0.5 });
+    const fit = this.clips.filter((c) => AT[e.name]?.includes(c.when));
+    if (!fit.length) { if (!this.alone || !SMALL.has(e.name)) out.push(e); return; }
+    const c = fit[this.turn % fit.length]; if (this.start(c, e, t, out)) this.turn++;
+    // The first pops play alone. Later more and more balls of the handful join
+    // in, one just after the other, until it sounds like a whole crowd.
+    if (e.name === 'burst') { const more = c.how === 'stack' ? Math.min(9, Math.floor(this.pops / 2)) : 0; this.pops++; for (let k = 1, late = 0; k <= more; k++) { late += this.rng.range(0.05, 0.16); this.voice(c, t, late, out); } }
+  }
+  start(c, e, t, out) {
+    const small = e.name === 'bead' || e.name === 'tick' || e.name === 'bounce';
+    if (e.name === 'riser' || e.name === 'boom') { out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0 }); if (e.name === 'boom') out.push({ ...e, gain: e.gain * 0.6 }); return true; }
+    if (c.how === 'flow') {
+      const head = (this.heads[c.name] ||= { at: 0, until: 0 }), from = Math.max(t, head.until), to = t + (small ? 0.5 : 0.95); let left = to - from, delay = from - t;
+      if (left < 0.05) return true;
+      while (left > 0.001) { const part = Math.min(left, c.seconds - head.at); out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0, delay, offset: head.at, length: part }); head.at += part; delay += part; left -= part; if (head.at > c.seconds - 0.02) head.at = 0; }
+      head.until = to; return true;
+    }
+    if (c.how === 'restart') { if (this.wait(c.name, t, small ? 0.4 : 0.22)) return false; out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0, cut: true }); return true; }
+    if (this.wait(c.name, t, small ? Math.min(1, Math.max(0.14, c.seconds * 0.35)) : 0.07)) return false;
+    return this.voice(c, t, 0, out);
+  }
+  voice(c, t, delay, out) {
+    this.live = this.live.filter((end) => end > t); if (this.live.length >= 26) return false;
+    out.push({ name: c.name, gain: 1.05 / (1 + this.live.length) ** 0.16, rate: 1, pan: this.live.length ? this.rng.f() - 0.5 : 0, delay }); this.live.push(t + delay + c.seconds); return true;
   }
 }

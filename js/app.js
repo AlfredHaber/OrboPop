@@ -3,8 +3,9 @@ import { dailyRecipe, OPTIONS, fits, captionOf } from './recipe.js';
 import { FPS } from './sim.js';
 import { makeSim, makeScene } from './video.js';
 import { makeMixer, RATE, LEVEL } from './sound.js';
-import { Director, MOMENTS, songOf } from './packs.js';
-import { loadClips, addClip, moveClip, dropClip, MOST } from './clips.js';
+import { Director, MOMENTS, WAYS } from './packs.js';
+import { loadClips, openFile, openClip, saveClip, dropClip, MOST } from './clips.js';
+import { openCutter, closeCutter, cutResult } from './cutter.js';
 import { renderVideo, whyCannotSave } from './export.js';
 import { clamp } from './util.js';
 
@@ -112,9 +113,9 @@ function choose(key, value) {
 }
 // Choosing a sound lets you hear it at once.
 async function hear() {
-  const r = recipe; if (!soundOn) await toggleSound(); await prepare(); if (r !== recipe || !soundOn) return;
+  const r = recipe; if (!soundOn) await toggleSound(); await prepare(); if (r !== recipe || !soundOn || r.sound === 'mine' || r.sound === 'storm') return;
   const d = new Director(r, clips), at = audioCtx.currentTime + 0.2;
-  for (const [name, t] of [['bounce', 0], ['burst', 0.35]]) for (const e of d.play([{ name, gain: 0.8, rate: 1, pan: 0 }], t)) mixer.play(e, at + t);
+  for (const [name, t] of [['bounce', 0], ['bounce', 0.14], ['burst', 0.32]]) for (const e of d.play([{ name, gain: 0.8, rate: 1, pan: 0 }], t)) mixer.play(e, at + t);
 }
 
 for (const o of OPTIONS) {
@@ -131,9 +132,9 @@ function drawPicked(fresh) {
   $('picked').hidden = card !== 'open'; $('pickedOpen').hidden = card === 'open';
   $('pickedTitle').textContent = day.shuffle[slot] ? 'This shuffle' : 'This video';
   list.classList.toggle('new', !!fresh); list.textContent = '';
-  OPTIONS.filter((o) => fits(o, recipe.machine) && (!o.range || o.key in mine)).forEach((o, i) => {
+  OPTIONS.filter((o) => fits(o, recipe) && (!o.range || o.key in mine)).forEach((o, i) => {
     const b = document.createElement('button'), small = document.createElement('small'); small.textContent = o.label; b.style.setProperty('--i', i);
-    b.append(small, o.key === 'sound' && recipe.sound === 'song' ? songOf(recipe.seed) : nameOf(o, recipe)); pressed(b, o.key in mine); b.onclick = () => keep(o); list.append(b);
+    b.append(small, nameOf(o, recipe)); pressed(b, o.key in mine); b.onclick = () => keep(o); list.append(b);
   });
 }
 // Keeps one thing for the next shuffles, without disturbing the video that is playing.
@@ -148,10 +149,10 @@ function step() { const away = playing && sim.t > 1 && sim.progress > (recipe.ma
 
 let drawn = '';
 function drawOptions() {
-  if (!fits(OPTIONS.find((q) => q.key === open), recipe.machine)) open = 'machine';
+  if (!fits(OPTIONS.find((q) => q.key === open), recipe)) open = open === 'song' ? 'sound' : 'machine';
   const mine = picks[slot], o = OPTIONS.find((q) => q.key === open);
   for (const b of $('groups').children) {
-    b.hidden = !fits(OPTIONS.find((q) => q.key === b.dataset.key), recipe.machine); pressed(b, b.dataset.key === open); b.classList.toggle('mine', b.dataset.key in mine);
+    b.hidden = !fits(OPTIONS.find((q) => q.key === b.dataset.key), recipe); pressed(b, b.dataset.key === open); b.classList.toggle('mine', b.dataset.key in mine);
     b.lastChild.textContent = nameOf(OPTIONS.find((q) => q.key === b.dataset.key), recipe);
   }
   $('reset').hidden = !Object.keys(mine).length;
@@ -179,7 +180,7 @@ function sayBounce(v) {
 // Cut off long sounds (like the boom) when the video changes.
 function hush() {
   if (!mixer) return;
-  const g = mixer.master.gain, t = audioCtx.currentTime;
+  mixer.stop(); const g = mixer.master.gain, t = audioCtx.currentTime;
   g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.setValueAtTime(soundOn && playing && !busy ? LEVEL : 0, t + 0.12);
 }
 
@@ -199,7 +200,7 @@ async function toggleSound() {
 
 let file = null, stop = null, url = null;
 function panel(name) {
-  for (const id of ['making', 'ready', 'problem', 'mine']) $(id).hidden = id !== name;
+  for (const id of ['making', 'ready', 'problem', 'mine', 'cut']) $(id).hidden = id !== name;
   if (!$('sheet').open) $('sheet').showModal();
 }
 function progress(p) { $('bar').style.transform = `scaleX(${p})`; $('percent').textContent = `${Math.round(p * 100)}%`; }
@@ -246,27 +247,40 @@ async function save() {
 
 // ---- your own sounds ------------------------------------------------------------------
 
-const ICONS = { play: 'M8 5.500v13l10.500-6.500z', bin: 'M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7' };
+const ICONS = { play: 'M8 5.500v13l10.500-6.500z', cut: 'M8.500 8.200 19 17M8.500 15.800 19 7M8.700 6.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M8.700 17.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0', bin: 'M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7' };
 function icon(name, label, act) { const b = document.createElement('button'); b.setAttribute('aria-label', label); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`; b.onclick = act; return b; }
+// While choosing sounds the video rests, but the speaker has to stay awake.
+async function speaker() { if (!soundOn) await toggleSound(); clearTimeout(rest); await audioCtx.resume(); return audioCtx; }
+let tasting = null;
+function quiet() { try { tasting?.stop(); } catch { /* already over */ } tasting = null; }
+async function taste(clip) { const ctx = await speaker(); quiet(); tasting = ctx.createBufferSource(); tasting.buffer = clip.buffer; tasting.connect(ctx.destination); tasting.start(); }
 function drawMine(note) {
-  $('mineText').textContent = note || (clips.length ? 'Choose when each one plays.' : 'Add a clip from this device, like one you downloaded from a soundboard. It stays on this device.');
-  $('clips').textContent = '';
+  $('mineText').textContent = note || (clips.length ? 'They play when the balls pop.' : 'Add a sound or a song from this device. A saved video works too: only its sound is used.');
+  $('addFile').hidden = clips.length >= MOST; $('clips').textContent = '';
   for (const c of clips) {
-    const row = document.createElement('div'), title = document.createElement('span'), when = document.createElement('select'); row.className = 'clip'; title.textContent = c.title; when.setAttribute('aria-label', `When ${c.title} plays`);
-    for (const [id, text] of Object.entries(MOMENTS)) when.add(new Option(text, id, false, id === c.when));
-    when.onchange = async () => { await moveClip(c.id, when.value); await freshClips(); };
-    row.append(icon('play', `Hear ${c.title}`, async () => { if (!soundOn) await toggleSound(); await prepare(); mixer.play({ name: c.name, gain: 0.95, rate: 1, pan: 0 }, audioCtx.currentTime + 0.15); }), title, when, icon('bin', `Remove ${c.title}`, async () => { await dropClip(c.id); await freshClips(); drawMine(); }));
+    const row = document.createElement('div'), title = document.createElement('span'), how = document.createElement('small'); row.className = 'clip'; title.textContent = c.title;
+    how.textContent = `${MOMENTS[c.when]}${c.when === 'full' || c.when === 'boom' ? '' : `, ${WAYS[c.how][0].toLowerCase()}`}, ${c.seconds.toFixed(1)} s`; title.append(how);
+    row.append(icon('play', `Hear ${c.title}`, () => taste(c)), title, icon('cut', `Cut ${c.title}`, () => cutting(() => openClip(c.id), c.title)), icon('bin', `Remove ${c.title}`, async () => { quiet(); await dropClip(c.id); await freshClips(); drawMine(); }));
     $('clips').append(row);
   }
 }
 async function freshClips() { try { clips = await loadClips(); } catch { clips = []; } director = new Director(recipe, clips); prepare(); }
 async function openMine() { setPlaying(false); await freshClips(); drawMine(); panel('mine'); }
-$('addClip').onchange = async (e) => {
-  const files = [...e.target.files], bad = []; e.target.value = '';
-  for (const f of files) { if (clips.length >= MOST) { bad.push(`only ${MOST} sounds fit`); break; } try { await addClip(f); await freshClips(); } catch { bad.push(`${f.name} could not be opened`); } }
-  drawMine(bad.length ? `${bad.join(', ')}. Try an MP3 or WAV file.` : '');
+// Opens the screen where the start and the stop are chosen.
+async function cutting(open, name) {
+  quiet(); $('mineText').textContent = 'Opening it…';
+  try { const clip = await open(); panel('cut'); openCutter(clip, speaker); } catch (e) { drawMine(`${name} ${e.message}.`); }
+}
+$('addClip').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) cutting(() => openFile(f), f.name); };
+$('cutSave').onclick = async () => {
+  const clip = cutResult(); closeCutter();
+  try { await saveClip(clip); await freshClips(); drawMine(); } catch { drawMine('There is no room left on this device for it.'); }
+  panel('mine');
 };
-$('mineDone').onclick = () => { $('sheet').close(); show(); hear(); };
+$('cutCancel').onclick = () => { closeCutter(); drawMine(); panel('mine'); };
+$('mineDone').onclick = () => { $('sheet').close(); };
+// Closing it in any way starts the video again, now with your sounds.
+$('sheet').addEventListener('close', () => { if ($('mine').hidden && $('cut').hidden) return; closeCutter(); quiet(); $('mine').hidden = $('cut').hidden = true; show(); hear(); });
 
 // ---- buttons ------------------------------------------------------------------------
 
