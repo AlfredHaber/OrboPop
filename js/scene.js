@@ -75,12 +75,14 @@ export class Scene {
   }
 
   draw(S) {
-    const { c, scale } = this, hot = S.tension, sh = S.shake;
+    // A steady border does not move at all until the explosion. A shaky one trembles with every hit.
+    const { c, scale } = this, hot = S.tension, steady = this.recipe.border !== 'shaky' && (S.phase === 'play' || !!S.creature), sh = steady ? 0 : S.shake; this.still = steady;
+    this.wave = this.recipe.border === 'shaky' && S.phase === 'play' ? Math.min(11, 0.32 * S.shake + 4 * S.jolt + 3 * S.pulse + 6 * hot) : 0; this.beat = S.t;
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     c.drawImage(this.bg, 0, 0);
 
     // Camera: shake, a small punch on every split, a slow push-in before the boom.
-    const zoom = 1 + 0.05 * hot + 0.014 * S.pulse;
+    const zoom = 1 + 0.05 * hot + (steady ? 0 : 0.014 * S.pulse);
     const ox = Math.sin(S.t * 91) * sh * 0.6 + Math.sin(S.t * 57) * sh * 0.4, oy = Math.cos(S.t * 83) * sh * 0.6 + Math.sin(S.t * 67) * sh * 0.4;
     c.setTransform(scale, 0, 0, scale, 0, 0);
     this.halo(S);
@@ -115,8 +117,14 @@ export class Scene {
 
   // The outline of the arena, or part of it while it is being drawn.
   // The whole outline uses the real shape: clipping balls to many points is slow.
-  trace(part, grow) {
-    const { c, shape } = this, whole = part >= 1, corners = whole && shape.corners(grow);
+  trace(part, grow, wavy = 0) {
+    const { c, shape } = this;
+    if (wavy > 0.3 && part >= 1) {
+      const n = 240, t = this.beat; c.beginPath();
+      for (let i = 0; i < n; i++) { const a = (i / n) * TAU, r = shape.rim(a) + grow + wavy * (0.55 * Math.sin(3 * a + t * 37) + 0.45 * Math.sin(5 * a - t * 53)); c.lineTo(CX + Math.cos(a) * r, CY + Math.sin(a) * r); }
+      c.closePath(); return;
+    }
+    const whole = part >= 1, corners = whole && shape.corners(grow);
     c.beginPath();
     if (whole && !corners) { c.arc(CX, CY, R + grow, 0, TAU); return; }
     if (shape.kind === 'square' && whole) { const [x, y] = corners[0]; c.rect(CX - x, CY - y, 2 * x, 2 * y); return; }
@@ -334,7 +342,7 @@ export class Scene {
       });
     }
     const light = (col) => { if (!this.lit.has(col)) { if (this.lit.size > 2) this.lit.delete(this.lit.keys().next().value); this.lit.set(col, layer((x) => { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = col; x.stroke(this.teeth); })); } return this.lit.get(col); };
-    c.save(); c.translate(CX, CY);
+    c.save(); c.translate(CX + this.wave * 0.7 * Math.sin(S.t * 61), CY + this.wave * 0.7 * Math.cos(S.t * 47));
     if (S.ring < 1) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R + 90, -Math.PI / 2 - Math.PI * S.ring, -Math.PI / 2 + Math.PI * S.ring); c.closePath(); c.clip(); }
     const put = (cv, a) => { c.globalAlpha = a; c.drawImage(cv, -half, -half, 2 * half, 2 * half); };
     put(this.rack, 1); c.globalCompositeOperation = 'lighter';
@@ -344,10 +352,10 @@ export class Scene {
   wall(S) {
     const { c } = this, t = S.tension, tint = this.col(S.tint), { teeth } = S.machine; if (teeth) this.toothed(S, teeth);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
-    const arc = (w, style) => { this.trace(S.ring, 3); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
+    const beat = this.still ? 0 : S.pulse, arc = (w, style) => { this.trace(S.ring, 3, this.wave); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };
     c.lineCap = 'butt'; c.lineJoin = 'miter'; c.globalCompositeOperation = 'lighter';
     arc(30, fade(t > 0 ? '#ff3a18' : tint, 0.08 + 0.3 * S.pulse + 0.34 * t));
-    c.globalCompositeOperation = 'source-over'; if (!teeth) arc(6 + 3 * S.pulse + 3 * t, col);
+    c.globalCompositeOperation = 'source-over'; if (!teeth) arc(6 + 3 * beat + (this.still ? 0 : 3 * t), col);
     if (t > 0.15) {
       const k = ramp(t, 0.15, 1); c.save(); c.translate(CX, CY); c.lineJoin = c.lineCap = 'round';
       this.cracks.forEach((pts, i) => {

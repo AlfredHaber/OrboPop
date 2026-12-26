@@ -23,7 +23,7 @@
     </header>
 
     <section class="options" aria-label="Choose your video">
-      <div id="groups" class="groups"></div>
+      <div id="groups" class="groups"><button id="openSounds"><small>Sounds</small><span id="soundsOn"></span></button></div>
       <div id="choices" class="choices"></div>
     </section>
 
@@ -81,12 +81,11 @@
       <button id="copy" class="plain">Copy caption</button>
       <button id="close" class="plain">Done</button>
     </div>
-    <div id="mine" hidden>
-      <h2>My sounds</h2>
-      <p id="mineText"></p>
-      <div id="clips" class="clips"></div>
-      <label id="addFile" class="save add">Add a sound or song<input id="addClip" type="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.mp4"></label>
-      <button id="mineDone" class="plain">Done</button>
+    <div id="sounds" class="sounds" hidden>
+      <h2>Sounds</h2>
+      <p id="soundsNote" role="status" hidden></p>
+      <div id="parts" class="parts"></div>
+      <button id="soundsDone" class="save">Done</button>
     </div>
     <div id="cut" class="cut" hidden>
       <h2 id="cutTitle"></h2>
@@ -99,7 +98,7 @@
       <button id="cutPlay" class="hear">Play this part</button>
       <p id="cutLong" class="long"></p>
       <label class="when">When it plays<select id="cutWhen"></select></label>
-      <div id="cutWays" class="ways" role="group" aria-label="What happens at the next pop"></div>
+      <div id="cutWays" class="ways" role="group" aria-label="What happens the next time"></div>
       <p id="cutWay"></p>
       <button id="cutSave" class="save">Use this sound</button>
       <button id="cutCancel" class="plain">Cancel</button>

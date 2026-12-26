@@ -1,30 +1,45 @@
 import { makeRng } from './util.js';
+import { LOOPS, GRAINS, STEPS } from './noises.js';
 
-// Sound packs. The video sends out small events ("a ball hit a wall", "the
-// machine crushed something", "it is full"). A pack says what each one sounds like.
+// What you hear. The video sends out small events ("the machine closes", "a ball
+// touched the border", "these balls doubled"). Each belongs to one of four parts,
+// and every part has its own sound, its own switch and its own volume.
 //
-//   classic  the normal sounds
-//   song     every hit plays the next note of a melody
-//   storm    every pop starts the melody again, on top of the last one
-//   music    every hit plays a note that fits, every pop a chord
-//
-// inst: instrument (made in sound.js). key: steps up or down. up: how high the
-// small hits sing. road: the chords, one after the other.
+//   bg    background sound: the machine, or something that always repeats
+//   pop   every time balls double
+//   wall  every time a ball touches the border
+//   boom  the explosion and what leads up to it
 
-const I = [0, 4, 7, 12], VI = [-3, 0, 4, 9], IV = [-7, 0, 5, 9], V = [-5, 2, 7, 11], III = [-8, -1, 4, 7];
-export const PACKS = {
-  classic: { label: 'Classic' },
-  song: { label: 'Guess the song' },
-  storm: { label: 'Song storm' },
-  musicbox: { label: 'Music box', music: { inst: 'musicbox', key: 0, up: 0, gain: 0.6, road: [I, VI, IV, V] } },
-  kalimba: { label: 'Kalimba', music: { inst: 'kalimba', key: 2, up: 12, gain: 0.72, road: [I, IV, VI, V] } },
-  marimba: { label: 'Marimba', music: { inst: 'marimba', key: -3, up: 12, gain: 0.78, road: [VI, IV, I, V] } },
-  harp: { label: 'Harp', music: { inst: 'harp', key: 5, up: 12, gain: 0.72, road: [I, III, IV, V] } },
-  handpan: { label: 'Handpan', music: { inst: 'handpan', key: -5, up: 12, gain: 0.7, road: [VI, I, III, IV] } },
-  crystal: { label: 'Crystal', music: { inst: 'crystal', key: 3, up: 0, gain: 0.55, road: [IV, I, V, VI] } },
-  dream: { label: 'Dream', music: { inst: 'dream', key: -2, up: 12, gain: 0.66, road: [IV, V, VI, I] } },
+export const PARTS = {
+  bg: { label: 'Background sound', hint: 'Always repeating, or in time with the machine' },
+  pop: { label: 'Pop sound', hint: 'Every time balls double' },
+  wall: { label: 'Border sound', hint: 'Every time a ball touches the border' },
+  boom: { label: 'Explosion sound', hint: 'The big ending' },
 };
-export const PACK_IDS = Object.keys(PACKS);
+export const PART_IDS = Object.keys(PARTS);
+
+// Instruments. inst: made in sound.js. key: steps up or down. up: how high the
+// small hits sing. road: the chords, one after the other.
+const I = [0, 4, 7, 12], VI = [-3, 0, 4, 9], IV = [-7, 0, 5, 9], V = [-5, 2, 7, 11], III = [-8, -1, 4, 7];
+const TUNED = {
+  musicbox: { label: 'Music box', inst: 'musicbox', key: 0, up: 0, gain: 0.6, road: [I, VI, IV, V] },
+  kalimba: { label: 'Kalimba', inst: 'kalimba', key: 2, up: 12, gain: 0.72, road: [I, IV, VI, V] },
+  marimba: { label: 'Marimba', inst: 'marimba', key: -3, up: 12, gain: 0.78, road: [VI, IV, I, V] },
+  harp: { label: 'Harp', inst: 'harp', key: 5, up: 12, gain: 0.72, road: [I, III, IV, V] },
+  handpan: { label: 'Handpan', inst: 'handpan', key: -5, up: 12, gain: 0.7, road: [VI, I, III, IV] },
+  crystal: { label: 'Crystal', inst: 'crystal', key: 3, up: 0, gain: 0.55, road: [IV, I, V, VI] },
+  dream: { label: 'Dream', inst: 'dream', key: -2, up: 12, gain: 0.66, road: [IV, V, VI, I] },
+};
+const tuned = Object.entries(TUNED).map(([id, m]) => [id, m.label]), grains = Object.entries(GRAINS).map(([id, g]) => [id, g[0]]);
+// The samples of each part.
+export const SAMPLES = {
+  bg: Object.entries(LOOPS).map(([id, l]) => [id, l[0]]), // the machines are added in recipe.js, where their names are
+  pop: [...grains, ['classic', 'Classic'], ...tuned, ['song', 'Guess the song'], ['storm', 'Song storm']],
+  wall: [['tap', 'Soft tap'], ...grains, ...tuned, ['song', 'Guess the song']],
+  boom: [['classic', 'Big boom'], ['bass', 'Deep bass'], ['fireworks', 'Fireworks'], ['sparkle', 'Sparkle']],
+};
+export const usual = (part, machine) => ({ bg: machine, pop: 'bubbles', wall: 'tap', boom: 'classic' })[part];
+export const clipId = (kind) => (/^clip:\d+$/.test(kind) ? +kind.slice(5) : 0);
 
 // Old melodies that belong to everyone, as steps above middle C. beats and speed
 // give the rhythm of the opening, which is all that the storm plays.
@@ -44,20 +59,29 @@ const SONGS = {
 };
 export const SONG_LIST = Object.entries(SONGS).map(([id, s]) => [id, s.label]);
 export const songOf = (seed) => SONG_LIST[seed % SONG_LIST.length][0];
-export const usesSong = (sound) => sound === 'song' || sound === 'storm';
+export const usesSong = (r) => ['pop', 'wall'].some((p) => r.mix[p].on && ['song', 'storm'].includes(r.mix[p].kind));
 // When each note of the opening plays: [seconds, steps], and how long it lasts.
 export function opening(id) { const s = SONGS[id], notes = []; let t = 0; s.beats.forEach((b, i) => { notes.push([t, s.notes[i]]); t += b * s.speed; }); return { notes, seconds: t + 0.35 }; }
 
-// Your own sounds: when each one may play, and how it behaves when pops pile up.
-export const MOMENTS = { split: 'Every pop', hit: 'Every pop and bounce', bounce: 'Every bounce', full: 'When it is full', boom: 'At the explosion' };
-export const WAYS = {
-  stack: ['Pile up', 'Every pop starts it again, on top of the last one.'],
-  restart: ['Restart', 'Every pop cuts it and starts it again.'],
-  flow: ['Keep going', 'Every pop plays a bit more of the song.'],
+// Your own sounds: when each one plays, and how it behaves when pops pile up.
+export const MOMENTS = {
+  bg: { loop: 'Always repeating', work: 'Every time the machine closes' },
+  pop: { split: 'Every pop' }, wall: { bounce: 'Every touch' },
+  boom: { boom: 'At the explosion', full: 'When it is full' },
 };
-const AT = { bounce: ['bounce', 'hit'], tick: ['bounce', 'hit'], bead: ['bounce', 'hit', 'split'], burst: ['split', 'hit'], brim: ['full'], boom: ['boom'] };
-// Kept quiet so that only the chosen sound is heard.
-const SMALL = new Set(['servo', 'tick', 'drop', 'bounce', 'clank', 'crunch', 'chime', 'pop', 'burst', 'stretch', 'bead', 'thud', 'sparkle', 'draw', 'jam']);
+export const partOf = (when) => PART_IDS.find((p) => when in MOMENTS[p]) || 'pop';
+export const once = (when) => partOf(when) === 'boom' || partOf(when) === 'bg';
+export const WAYS = {
+  stack: ['Pile up', 'Every time, it starts again on top of the last one.'],
+  restart: ['Restart', 'Every time, it is cut and starts again.'],
+  flow: ['Keep going', 'Every time, it plays a bit more of the song.'],
+};
+
+const OWNER = {
+  'm-up': 'bg', 'm-hit': 'bg', 'm-press': 'bg', 'm-down': 'bg', 'm-turn': 'bg', 'm-thud': 'bg', 'm-grind': 'bg', knock: 'bg', broke: 'bg', back: 'bg',
+  burst: 'pop', pop: 'pop', bounce: 'wall', tick: 'wall', bead: 'wall',
+  brim: 'boom', riser: 'boom', heart: 'boom', crack: 'boom', jam: 'boom', boom: 'boom', firework: 'boom',
+};
 const PENTA = [0, 2, 4, 7, 9];
 const step = (n) => PENTA[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5);
 
@@ -65,41 +89,134 @@ const step = (n) => PENTA[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5);
 // video, so the saved file sounds exactly like the preview.
 export class Director {
   constructor(recipe, clips = []) {
-    this.recipe = recipe; this.music = PACKS[recipe.sound]?.music; this.rng = makeRng(recipe.seed ^ 0xb0b); this.last = {}; this.note = 0;
-    this.clips = recipe.sound === 'mine' ? clips : recipe.sound === 'storm' ? [{ name: `tune-${recipe.song}`, when: 'split', how: 'stack', seconds: opening(recipe.song).seconds }] : [];
-    this.alone = this.clips.some((c) => ['split', 'hit', 'bounce'].includes(c.when));
-    this.pops = 0; this.turn = 0; this.live = []; this.heads = {}; this.chord = -1; this.walk = 5;
+    this.recipe = recipe; this.rng = makeRng(recipe.seed ^ 0xb0b); this.last = {}; this.note = 0;
+    this.live = []; this.heads = {}; this.chord = -1; this.walk = 5; this.count = 0; this.gone = false;
+    this.on = {}; this.kind = {}; this.vol = {}; this.clip = {};
+    for (const p of PART_IDS) {
+      const m = recipe.mix[p], id = clipId(m.kind), own = id && clips.find((c) => c.id === id);
+      this.on[p] = m.on; this.vol[p] = m.vol; this.kind[p] = id && !own ? usual(p, recipe.machine) : m.kind; this.clip[p] = own || null;
+    }
+    if (this.kind.pop === 'storm') this.clip.pop = { name: `tune-${recipe.song}`, how: 'stack', seconds: opening(recipe.song).seconds };
+    // Everything that sings stays in one key, so any mix of hits sounds right together.
+    this.music = (this.on.pop && TUNED[this.kind.pop]) || null; this.tone = this.music || TUNED[this.kind.wall];
   }
-  // All sounds this video can need, besides the normal ones.
-  static needs(recipe) { const m = PACKS[recipe.sound]?.music; return m ? [m.inst, 'swell'] : recipe.sound === 'song' ? ['piano'] : recipe.sound === 'storm' ? [`tune-${recipe.song}`] : []; }
+  // All sounds this video can need, besides the usual ones.
+  static needs(recipe) {
+    const out = [];
+    for (const p of PART_IDS) {
+      const m = recipe.mix[p]; if (!m.on) continue;
+      const k = clipId(m.kind) ? usual(p, recipe.machine) : m.kind;
+      if (p === 'bg') out.push(...(LOOPS[k] ? [k] : STEPS.map((s) => `${k}-${s}`)));
+      else if (GRAINS[k]) out.push(k, ...(p === 'pop' ? [`${k}-some`, `${k}-many`] : []));
+      else if (TUNED[k]) out.push(TUNED[k].inst, 'swell'); else if (k === 'song') out.push('piano'); else if (k === 'storm') out.push(`tune-${recipe.song}`);
+    }
+    return [...new Set(out)];
+  }
 
   wait(key, t, gap) { if (t - (this.last[key] ?? -9) < gap) return true; this.last[key] = t; return false; }
 
+  // What has to be running at second t, whatever happens in the video.
+  bed(t = 0) {
+    const { bg } = this.kind, c = this.clip.bg; if (!this.on.bg) return [];
+    if (c) return c.when === 'loop' ? [{ name: c.name, gain: 0.42 * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }] : [];
+    if (LOOPS[bg]) return [{ name: bg, gain: 0.3 * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }];
+    return this.gone ? [] : [{ name: `${bg}-bed`, gain: (bg === 'mill' || bg === 'roller' ? 0.24 : 0.13) * this.vol.bg, rate: 1, pan: 0, loop: true, offset: t }];
+  }
+
   play(events, t) {
-    const out = [];
+    const all = [];
     for (const e of events) {
-      if (this.clips.length) this.own(e, t, out);
-      else if (this.music) this.tune(e, t, out);
-      else if (this.recipe.sound === 'song') this.melody(e, t, out);
-      else out.push(e);
+      const p = OWNER[e.name] || 'boom'; // creatures, and everything else in an ending
+      if (e.name === 'broke' || e.name === 'back') this.gone = e.name === 'broke';
+      if (!this.on[p]) continue;
+      const out = []; this[p](e, t, out);
+      for (const o of out) { o.gain *= this.vol[p]; all.push(o); }
+      if (e.name === 'back') all.push(...this.bed(t));
     }
-    return out;
+    return all;
   }
 
+  // ---- the machine -------------------------------------------------------------------
+
+  bg(e, t, out) {
+    const { bg } = this.kind, c = this.clip.bg, say = (name, gain, rate = e.rate) => out.push({ name, gain, rate, pan: e.pan });
+    if (c) {
+      // The gears never close, so there it follows the crushing.
+      const cue = ['mill', 'roller'].includes(this.recipe.machine) ? 'm-press' : 'm-up';
+      if (c.when === 'work' && e.name === cue && !this.wait('work', t, 0.15)) out.push({ name: c.name, gain: 0.9, rate: 1, pan: 0, cut: true });
+      return;
+    }
+    if (LOOPS[bg]) return;
+    const n = e.name;
+    if (n === 'broke') out.push({ name: `${bg}-bed`, gain: 1, rate: 1, pan: 0, end: 0.7 });
+    else if (n === 'm-up') { if (!this.wait(n, t, 0.04)) say(`${bg}-up`, 0.32 * e.gain); }
+    else if (n === 'm-turn') say(`${bg}-up`, 0.18 * e.gain);
+    else if (n === 'm-hit') { if (!this.wait(n, t, 0.04)) say(`${bg}-hit`, 0.42 * e.gain); }
+    else if (n === 'm-press') { if (!this.wait(n, t, 0.09)) say(`${bg}-press`, 0.46 * e.gain); }
+    else if (n === 'm-down') { if (!this.wait(n, t, 0.04)) say(`${bg}-down`, 0.27 * e.gain); }
+    else if (n === 'm-thud') say('thud', 0.6 * e.gain); else if (n === 'm-grind') say('crunch', 0.5 * e.gain);
+    else if (n === 'knock' && !this.wait(n, t, 0.07)) say('tick', 0.45 * e.gain, e.rate * 0.6);
+  }
+
+  // ---- balls doubling -------------------------------------------------------------------
+
+  pop(e, t, out) {
+    const { pop } = this.kind, c = this.clip.pop, k = e.k || 1;
+    if (c) { this.own(c, e, t, out); return; }
+    if (this.music) { this.tune(this.music, e, t, out); return; }
+    if (pop === 'song') { this.melody(e, t, out); return; }
+    if (e.name === 'pop') { out.push({ ...e, name: GRAINS[pop] ? pop : 'pop', gain: e.gain * 0.8 }); return; }
+    this.count++;
+    if (pop === 'classic') {
+      out.push(e, { name: 'chime', gain: 0.3, rate: 2 ** (PENTA[this.count % 5] / 12 + Math.floor(this.count / 5) % 6 * 0.25 - 0.25), pan: e.pan });
+      for (let i = 0; i < Math.min(5, k); i++) out.push({ name: 'pop', gain: 0.35, rate: 0.8 + this.rng.f() * 0.7, pan: e.pan });
+    } else if (k <= 6) {
+      // Few balls: you hear every single one of them.
+      for (let i = 0, late = 0; i < 2 * k; i++) { out.push({ name: pop, gain: 0.85, rate: 0.85 + 0.45 * this.rng.f(), pan: e.pan + (this.rng.f() - 0.5) * 0.5, delay: late }); late += this.rng.range(0.022, 0.06) * (k > 3 ? 0.6 : 1); }
+    } else out.push({ name: `${pop}-${k < 45 ? 'some' : 'many'}`, gain: 0.85, rate: 0.94 + 0.14 * this.rng.f(), pan: e.pan * 0.6 });
+  }
+
+  // ---- balls touching the border ------------------------------------------------------------
+
+  wall(e, t, out) {
+    const { wall } = this.kind, c = this.clip.wall, many = e.name === 'tick';
+    if (c) { this.own(c, e, t, out); return; }
+    if (TUNED[wall]) { this.tune({ ...this.tone, inst: TUNED[wall].inst, up: TUNED[wall].up, gain: TUNED[wall].gain }, e, t, out); return; }
+    if (wall === 'song') { this.melody(e, t, out); return; }
+    if (e.name === 'bead') { if (wall === 'tap') out.push(e); else if (!this.wait('bead', t, 0.03)) out.push({ ...e, name: wall, rate: 0.7 + 0.35 * e.rate }); return; }
+    if (this.wait('touch', t, many ? 0.11 : 0.04)) return;
+    if (wall === 'tap') out.push({ ...e, name: many ? 'tick' : 'bounce', gain: e.gain * (many ? 1 : 1.35) }); else out.push({ ...e, name: wall, gain: (many ? 0.6 : 1.1) * (0.35 + e.gain) });
+  }
+
+  // ---- the explosion ----------------------------------------------------------------------------
+
+  boom(e, t, out) {
+    const { boom } = this.kind, c = this.clip.boom, n = e.name;
+    if (c) {
+      if ((c.when === 'full' && n === 'brim') || (c.when === 'boom' && n === 'boom')) out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0 });
+      if (n === 'boom') out.push({ ...e, gain: e.gain * (c.when === 'boom' ? 0.6 : 1) }); else if (!(c.when === 'full' && n === 'riser')) out.push(e);
+      return;
+    }
+    if (n === 'riser' && this.music) { out.push({ name: 'swell', gain: 0.9, rate: e.rate * 2 ** (this.music.key / 12), pan: 0 }); return; }
+    if (n !== 'boom') { out.push(e); return; }
+    if (boom === 'classic') out.push(e);
+    else if (boom === 'bass') out.push({ ...e, gain: e.gain * 1.15, rate: e.rate * 0.6 }, { ...e, name: 'thud', gain: 0.9, rate: 0.5 });
+    else if (boom === 'fireworks') { out.push({ ...e, gain: e.gain * 0.55, rate: 1.4 }); [0, 0.13, 0.3, 0.42, 0.62].forEach((d, i) => out.push({ name: 'firework', gain: 0.95 - 0.1 * i, rate: 0.8 + 0.17 * ((i * 3) % 5), pan: (i % 2 ? 1 : -1) * 0.2 * i, delay: d })); }
+    else { out.push({ ...e, gain: e.gain * 0.6, rate: 1.25 }); [0, 0.16, 0.34].forEach((d, i) => out.push({ name: 'sparkle', gain: 0.8 - 0.15 * i, rate: 1 + 0.25 * i, pan: 0.4 * (i - 1), delay: d })); }
+    if (this.music) [-12, 0, 4, 7, 12, 16, 19, 24].forEach((s, i) => out.push({ name: this.music.inst, gain: 0.9 * this.music.gain, rate: 2 ** ((s + this.music.key) / 12), pan: (i - 3.5) * 0.15, delay: 0.05 + i * 0.05 }));
+  }
+
+  // ---- music ---------------------------------------------------------------------------------------
+
+  // Every hit plays the next note. Pops and touches share the same song.
   melody(e, t, out) {
-    const gain = { bounce: 0.75, tick: 0.62, bead: 0.7, burst: 0.8 }[e.name], { notes } = SONGS[this.recipe.song];
-    if (gain) { if (!this.wait(e.name === 'tick' ? 'bounce' : e.name, t, e.name === 'tick' ? 0.13 : 0.11)) out.push({ name: 'piano', gain: gain * (0.7 + 0.5 * Math.min(1, e.gain)), rate: 2 ** (notes[this.note++ % notes.length] / 12), pan: e.pan * 0.4 }); return; }
-    if (e.name === 'clank') out.push({ ...e, gain: e.gain * 0.35 }); else if (!SMALL.has(e.name) || e.name === 'jam' || e.name === 'thud') out.push(e);
+    const gain = { bounce: 0.75, tick: 0.62, bead: 0.7, burst: 0.85, pop: 0.6 }[e.name], { notes } = SONGS[this.recipe.song];
+    if (!this.wait('song', t, e.name === 'tick' || e.name === 'pop' ? 0.13 : 0.1)) out.push({ name: 'piano', gain: gain * (0.7 + 0.5 * Math.min(1, e.gain)), rate: 2 ** (notes[this.note++ % notes.length] / 12), pan: e.pan * 0.4 });
   }
 
-  // Everything stays inside one key, so any mix of hits sounds right together.
-  tune(e, t, out) {
-    const m = this.music, sing = (n, gain, delay = 0, pan = 0) => out.push({ name: m.inst, gain: m.gain * gain, rate: 2 ** ((n + m.key) / 12), pan, delay });
-    if (e.name === 'bounce' || e.name === 'tick') {
-      if (this.wait('hit', t, e.name === 'tick' ? 0.12 : 0.08)) return;
-      this.walk += this.rng.pick([-2, -1, 1, 1, 2]); if (this.walk > 9) this.walk = 6; if (this.walk < 0) this.walk = 3;
-      sing(step(this.walk) + m.up, e.name === 'tick' ? 0.42 : 0.62, 0, e.pan * 0.6);
-    } else if (e.name === 'bead') {
+  tune(m, e, t, out) {
+    const sing = (n, gain, delay = 0, pan = 0) => out.push({ name: m.inst, gain: m.gain * gain, rate: 2 ** ((n + m.key) / 12), pan, delay });
+    if (e.name === 'bead') {
       if (this.wait('bead', t, 0.04)) return;
       const n = 12 * Math.log2(e.rate); let best = 0; for (let k = -10; k < 16; k++) if (Math.abs(step(k) - n) < Math.abs(step(best) - n)) best = k;
       sing(step(best), 0.55 * (0.6 + 0.4 * Math.min(1, e.gain)), 0, e.pan * 0.6);
@@ -108,36 +225,34 @@ export class Director {
       if (!this.wait('road', t, 0.7)) this.chord++;
       const c = m.road[this.chord % m.road.length]; c.forEach((n, i) => sing(n + (i || m.up ? 0 : -12), 0.85 - 0.08 * i, i * 0.045, (i - 1.5) * 0.2));
       sing(c[1 + (this.chord % 3)] + 12, 0.6, 0.19, e.pan * 0.4);
-    } else if (e.name === 'riser') out.push({ name: 'swell', gain: 0.9, rate: e.rate * 2 ** (m.key / 12), pan: 0 });
-    else if (e.name === 'boom') { out.push(e); [-12, 0, 4, 7, 12, 16, 19, 24].forEach((n, i) => sing(n, 0.9, 0.05 + i * 0.05, (i - 3.5) * 0.15)); }
-    else if (e.name === 'clank' || e.name === 'thud') { if (!this.wait('low', t, 0.12)) out.push({ ...e, name: 'thud', gain: e.gain * 0.35 }); }
-    else if (!SMALL.has(e.name) && e.name !== 'crack') out.push(e);
+    } else {
+      const small = e.name !== 'bounce'; if (this.wait(`hit${e.name === 'pop'}`, t, small ? 0.12 : 0.08)) return;
+      this.walk += this.rng.pick([-2, -1, 1, 1, 2]); if (this.walk > 9) this.walk = 6; if (this.walk < 0) this.walk = 3;
+      sing(step(this.walk) + m.up, small ? 0.42 : 0.62, 0, e.pan * 0.6);
+    }
   }
 
-  // Own sounds. The small noises go quiet, so everyone hears the sound itself.
-  own(e, t, out) {
-    const fit = this.clips.filter((c) => AT[e.name]?.includes(c.when)); if (e.name === 'riser' && this.clips.some((c) => c.when === 'full')) return;
-    if (!fit.length) { if (!this.alone || !SMALL.has(e.name)) out.push(e); return; }
-    const c = fit[this.turn % fit.length]; if (this.start(c, e, t, out)) this.turn++;
+  // ---- your own sounds -----------------------------------------------------------------------------------
+
+  own(c, e, t, out) {
+    const small = e.name !== 'burst'; if (e.name === 'pop' && this.wait('few', t, 0.25)) return;
+    this.start(c, small, t, out);
     // The first pops play alone. Later more and more balls of the handful join
     // in, one just after the other, until it sounds like a whole crowd.
-    if (e.name === 'burst') { const more = c.how === 'stack' ? Math.min(9, Math.floor(this.pops / 2)) : 0; this.pops++; for (let k = 1, late = 0; k <= more; k++) { late += this.rng.range(0.05, 0.16); this.voice(c, t, late, out); } }
+    if (!small) { const more = c.how === 'stack' ? Math.min(9, Math.floor(this.count / 2)) : 0; this.count++; for (let k = 1, late = 0; k <= more; k++) { late += this.rng.range(0.05, 0.16); this.voice(c, t, late, out); } }
   }
-  start(c, e, t, out) {
-    const small = e.name === 'bead' || e.name === 'tick' || e.name === 'bounce';
-    if (e.name === 'brim' || e.name === 'boom') { out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0 }); if (e.name === 'boom') out.push({ ...e, gain: e.gain * 0.6 }); return true; }
+  start(c, small, t, out) {
     if (c.how === 'flow') {
       const head = (this.heads[c.name] ||= { at: 0, until: 0 }), from = Math.max(t, head.until), to = t + (small ? 0.5 : 0.95); let left = to - from, delay = from - t;
-      if (left < 0.05) return true;
+      if (left < 0.05) return;
       while (left > 0.001) { const part = Math.min(left, c.seconds - head.at); out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0, delay, offset: head.at, length: part }); head.at += part; delay += part; left -= part; if (head.at > c.seconds - 0.02) head.at = 0; }
-      head.until = to; return true;
+      head.until = to; return;
     }
-    if (c.how === 'restart') { if (this.wait(c.name, t, small ? 0.4 : 0.22)) return false; out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0, cut: true }); return true; }
-    if (this.wait(c.name, t, small ? Math.min(1, Math.max(0.14, c.seconds * 0.35)) : 0.07)) return false;
-    return this.voice(c, t, 0, out);
+    if (c.how === 'restart') { if (!this.wait(c.name, t, small ? 0.16 : 0.22)) out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0, cut: true }); return; }
+    if (!this.wait(c.name, t, small ? Math.min(1, Math.max(0.12, c.seconds * 0.35)) : 0.07)) this.voice(c, t, 0, out);
   }
   voice(c, t, delay, out) {
-    this.live = this.live.filter((end) => end > t); if (this.live.length >= 26) return false;
-    out.push({ name: c.name, gain: 1.05 / (1 + this.live.length) ** 0.16, rate: 1, pan: this.live.length ? this.rng.f() - 0.5 : 0, delay }); this.live.push(t + delay + c.seconds); return true;
+    this.live = this.live.filter((end) => end > t); if (this.live.length >= 26) return;
+    out.push({ name: c.name, gain: 1.05 / (1 + this.live.length) ** 0.16, rate: 1, pan: this.live.length ? this.rng.f() - 0.5 : 0, delay }); this.live.push(t + delay + c.seconds);
   }
 }

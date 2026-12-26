@@ -4,13 +4,14 @@ Two new satisfying ball videos every day, made on your phone or laptop.
 Balls bounce off the walls like billiards. A machine catches them, crushes them,
 and lets twice as many out. The machine never stops: when the arena is completely
 full it crushes one more time, and the moment those balls double, everything explodes.
+Sometimes the machine breaks, sometimes it just keeps working while the balls fly.
 
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
 - 10 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears), plus the bead dance: a thousand beads that all land together
 - 3 arenas (box, hexagon, circle), 5 metal styles, 7 endings (three with a creature: monster, octopus, snake)
-- Choose the machine, sound, walls, bounce, ball size, metal, colours and ending, or leave them on Auto
+- Choose the machine, sounds, walls, a steady or shaky border, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
 - After a shuffle you see what was picked, and tap what you want to keep for the next one
-- 10 sound packs: classic, guess the song (12 melodies), song storm and 7 instruments, plus your own sounds and songs
+- Four sounds, each with its own on/off switch, samples, volume and your own files: background, pop, border and explosion
 - The number caught is different every time, and it always comes out doubled
 - Every split gets a new colour
 - The end of each video joins its beginning, so it loops
@@ -45,16 +46,27 @@ Open http://localhost:8377 in Chrome.
 
 Saving needs the `https://` address (or `localhost`). It does not work from a plain `http://192.168...` address.
 
-## Use your own sounds
+## Sounds
 
-Tap **Sound > My sounds > Add a sound or song** and pick an MP3, WAV or MP4 (from a video only its sound is used).
-Drag the two handles to choose where it starts and stops, up to 30 seconds. Then choose when it plays and how:
+Tap **Sounds**. Every sound has its own card, and tapping a sample plays it.
 
-- **Pile up**: every pop starts it again, on top of the last one, so it grows into a crowd
-- **Restart**: every pop cuts it and starts it again
-- **Keep going**: every pop plays a bit more of the song
+| Sound | When you hear it | Samples |
+| --- | --- | --- |
+| Background sound | Always. On Auto every machine makes its own noise, in time with what it does | 11 machines, rain, ocean, fireplace, train, clock, heartbeat, calm chords, soft beat |
+| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, classic, 7 instruments, guess the song, song storm |
+| Border sound | Every time a ball touches the border | soft tap, and most of the pop sounds |
+| Explosion sound | The ending | big boom, deep bass, fireworks, sparkle |
 
-Up to 8 sounds. They are kept on that phone or laptop only, never uploaded, so add them once on each device.
+### Your own sounds
+
+Tap **Add sound** in any card and pick an MP3, WAV or MP4 (from a video only its sound is used).
+Drag the two handles to choose where it starts and stops, up to 30 seconds. Then choose how it plays:
+
+- Background: always repeating, or every time the machine closes
+- Pop and border: **Pile up** (on top of the last one), **Restart** (cuts the last one) or **Keep going** (plays a bit more of the song each time)
+- Explosion: at the explosion, or when it is full
+
+Up to 16 sounds. They are kept on that phone or laptop only, never uploaded, so add them once on each device.
 Use sounds you are allowed to post.
 
 ## Change the watermark
@@ -79,8 +91,10 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | `js/sim.js` | Ball physics, timing, explosions |
 | `js/creatures.js` | The monster, octopus and snake endings |
 | `js/scene.js` | Drawing |
-| `js/sound.js` | Makes every sound effect |
-| `js/packs.js` | Sound packs: which sound plays when |
+| `js/synth.js` | The tools every sound is built with |
+| `js/noises.js` | Machine sounds, sounds that repeat, and the sound of one ball |
+| `js/sound.js` | Instruments, effects and the mixer |
+| `js/packs.js` | Which sound plays when |
 | `js/clips.js` | Your own sounds |
 | `js/cutter.js` | The screen where you cut a sound |
 | `js/video.js` | Starts the right kind of video |

@@ -75,7 +75,7 @@ export class BeadSim {
       this.sound('bead', 0.34 + (landed > 4 ? 0.1 : 0), 2 ** ((scale[note % 5] + 12 * Math.floor(note / 5) - 12) / 12), Math.sin(r.k * 2.4) * 0.5);
     }
     // Moments when a big part of the shape lands as one.
-    if (landed > 4 && landed < K) { this.sound('thud', 0.35 + 0.4 * (landed / K), 1.2); this.shake = 5 + 12 * (landed / K); this.pulse = Math.max(this.pulse, 0.3 + landed / K / 2); this.wave(0.7, -1); }
+    if (landed > 4 && landed < K) { this.sound('m-press', 0.6 + 0.6 * (landed / K), 1.2); this.shake = 5 + 12 * (landed / K); this.pulse = Math.max(this.pulse, 0.3 + landed / K / 2); this.wave(0.7, -1); }
     const move = (p) => { p.age += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; };
     this.parts.forEach(move); this.parts = this.parts.filter((p) => p.age < p.life); for (const s of this.shocks) s.age += dt; this.shocks = this.shocks.filter((s) => s.age < s.life);
   }
@@ -105,7 +105,7 @@ export class BeadScene extends Scene {
   }
 
   draw(S) {
-    const { c, scale } = this, sh = S.shake, ca = Math.cos(S.spin), sa = Math.sin(S.spin), size = SIZE[S.recipe.balls], up = Math.sqrt(1 - TILT * TILT);
+    const { c, scale } = this, sh = S.recipe.border === 'shaky' || S.flash > 0.02 ? S.shake : 0, ca = Math.cos(S.spin), sa = Math.sin(S.spin), size = SIZE[S.recipe.balls], up = Math.sqrt(1 - TILT * TILT);
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.drawImage(this.bg, 0, 0);
     c.setTransform(scale, 0, 0, scale, 0, 0);
     const tint = this.colors[S.recipe.firstColor], g = c.createRadialGradient(CX, CY, 60, CX, CY, 820); g.addColorStop(0, fade(tint, 0.13 + 0.25 * S.pulse)); g.addColorStop(1, fade(tint, 0)); c.fillStyle = g; c.fillRect(0, 0, W, H);

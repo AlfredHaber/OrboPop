@@ -26,7 +26,7 @@ const lens = (k) => (d) => [1 - k * d, Math.sqrt(1 - (k * d) ** 2)];
 
 class Chamber {
   constructor(o) { Object.assign(this, { state: 'open', u: 0, q: 0, wait: 0, heat: 0, ghost: 0, closeTime: 0.27, crushTime: 0.3, openTime: 0.26 }, o); }
-  close(S) { if (this.state !== 'open') return; this.state = 'close'; this.u = 0; this.final = S.bite(this.cx, this.cy); S.sound('servo', 0.45, 0.9 + 0.3 * S.fill, (this.cx - CX) / 600); }
+  close(S) { if (this.state !== 'open' || S.closing) return; this.state = 'close'; this.u = 0; this.final = S.bite(this.cx, this.cy); S.sound('m-up', 1, 0.95 + 0.2 * S.fill, (this.cx - CX) / 600); }
   update(S, dt) {
     // The last bite is slow and heavy: a third of it to close, the rest to crush.
     if (this.final) dt = (this.state === 'close' ? this.closeTime / 0.34 : this.crushTime / 0.66) / (60 * LAST_BITE);
@@ -37,9 +37,9 @@ class Chamber {
       if (this.u >= 1) {
         this.batch = S.capture(this.inside, this.cx, this.cy, this.room);
         this.u = 0; this.from = 1; this.state = this.batch ? 'crush' : 'reopen'; if (!this.batch && this.final) { this.final = false; S.last = null; }
-        S.sound('clank', this.batch ? 0.75 : 0.35, 1.1 - 0.25 * S.fill, (this.cx - CX) / 600); S.shake += 4;
+        S.sound('m-hit', this.batch ? 1 : 0.5, 1.06 - 0.12 * S.fill, (this.cx - CX) / 600); S.shake += 4;
         if (this.batch) { this.depth = lerp(1, 0.42, clamp((this.batch.items.length * S.r * S.r) / (this.room * this.room))); this.batch.axis = this.axis || 0; }
-        if (this.batch) S.sound('crunch', 0.6, 1.1 - 0.3 * S.fill, (this.cx - CX) / 600);
+        if (this.batch) S.sound('m-press', 0.6 + 0.4 * S.fill, 1.1 - 0.2 * S.fill, (this.cx - CX) / 600);
       }
       return;
     }
@@ -48,7 +48,7 @@ class Chamber {
       this.q = 1 + this.depth * (easeIn(u) * 0.35 + u * 0.65) + (this.final ? 0.03 * u * Math.sin(S.t * 90) : 0); this.heat = u;
       const [sx, sy] = this.press(this.q - 1);
       Object.assign(this.batch, { sx, sy, heat: u, cx: this.cx, cy: this.cy });
-      if (this.u >= 1) { if (this.final) S.fuse = true; S.release(this.batch, this.aim?.(S) || {}); this.batch = null; this.state = 'reopen'; this.from = this.q; this.u = 0; this.ghost = 0.22; }
+      if (this.u >= 1) { if (this.final) S.fuse = true; S.release(this.batch, this.aim?.(S) || {}); this.batch = null; this.state = 'reopen'; this.from = this.q; this.u = 0; this.ghost = 0.22; S.sound('m-down', 1, 1, (this.cx - CX) / 600); }
       return;
     }
     this.u += dt / this.openTime; this.q = this.from * (1 - smooth(this.u));
@@ -58,10 +58,13 @@ class Chamber {
   // fewer it settles for, so every catch is a different size.
   ready(S, first = 0.55, patience = 0.9) {
     if (this.state !== 'open' || this.wait < 0.08) return false;
+    if (S.phase === 'after') return this.wait > 0.12; // the arena is gone, it just goes on
     const lead = (this.closeTime * 0.85) / (S.rate || 1); let k = 0;
     for (let i = 0; i < S.n; i++) if (this.inside(S.x[i] + S.vx[i] * lead, S.y[i] + S.vy[i] * lead)) k++;
     return k >= Math.max(1, S.n * lerp(first * (1 - 0.6 * (this.slip || 0)), 0.03, clamp(this.wait / patience))) || this.wait > (S.n < 4 ? 1.7 : 1.3);
   }
+  // The explosion took the balls away, the steel moves on.
+  carryOn() { this.final = false; this.batch = null; if (this.state === 'crush') { this.state = 'reopen'; this.from = this.q; this.u = 0; } }
   share(S) { let n = 0; for (let i = 0; i < S.n; i++) if (this.inside(S.x[i], S.y[i])) n++; return n / Math.max(1, S.n); }
 }
 
@@ -75,12 +78,23 @@ const pincer = (c, px, py, back, rho, wide = 0.95) => [-1, 1].map((s) => {
 });
 
 class Machine {
-  constructor(recipe) { this.recipe = recipe; this.gears = []; this.start = [CX, CY - 300]; this.chambers = []; this.shiver = 0; }
+  // beyond: how far its rods go past the wall. A machine that stays has to hold on to something.
+  constructor(recipe) { this.recipe = recipe; this.beyond = recipe.finish === 'works' ? 1500 : 6; this.gears = []; this.start = [CX, CY - 300]; this.chambers = []; this.shiver = 0; }
   get heat() { return Math.max(0, ...this.chambers.map((c) => c.heat)); }
   want() { return null; }
   aimAt() { return null; }
   rest() {}
   strain() {}
+  // After the explosion, when the machine did not break. joints: everything that
+  // moves, as [object, name, one full turn]. With them it glides back to where
+  // the video began, so the end joins the beginning.
+  carryOn() { this.shiver = 0; this.nip = []; for (const c of this.chambers) c.carryOn(); }
+  get joints() { return this.chambers.map((c) => [c, 'q']); }
+  goHome(to, u) {
+    this.way0 ||= this.joints.map(([o, k, turn], i) => { let d = to[i] - o[k]; if (turn) d = ((d + turn / 2) % turn + turn) % turn - turn / 2; return [o[k], d]; });
+    this.joints.forEach(([o, k], i) => { const [a, d] = this.way0[i]; o[k] = u >= 1 ? to[i] : a + d * smooth(u); });
+    for (const c of this.chambers) c.heat *= 0.85; if ('hot' in this) this.hot *= 0.85; this.settle?.();
+  }
   // Is this spot inside the part of the machine that holds these balls? (as it was when they were caught)
   holds(b, x, y) { return this.chambers.some((c) => c.batch === b && c.inside(x, y)); }
   colliders() {
@@ -105,6 +119,7 @@ class Bloom extends Machine {
     c.update(S, dt);
     if (c.ready(S, 0.55, 0.65)) c.close(S);
   }
+  get joints() { return [...super.joints, [this, 'base', TAU / this.petals]]; }
   aimAt() { return [CX, CY]; }
   want(S, x, y, i) {
     const c = this.chambers[0];
@@ -116,7 +131,7 @@ class Bloom extends Machine {
     const c = this.chambers[0], N = this.petals, d = TAU / N, s = c.q > 1 ? lerp(1, 0.46, c.q - 1) : 1, rho = this.rho * s, open = 1 - Math.min(1, c.q), out = [];
     for (let i = 0; i < N; i++) {
       const a = this.base + i * d, px = CX + Math.cos(a) * rho, py = CY + Math.sin(a) * rho;
-      out.push({ kind: 'rod', w: 15, pts: [[CX + Math.cos(a) * (this.rim(a) + 6), CY + Math.sin(a) * (this.rim(a) + 6)], [px, py]] });
+      const far = this.rim(a) + this.beyond; out.push({ kind: 'rod', w: 15, pts: [[CX + Math.cos(a) * far, CY + Math.sin(a) * far], [px, py]] });
       out.push({ kind: 'arm', w: T, solid: c.ghost <= 0, pts: turn(arc(CX, CY, rho, a, a + d * 0.97), px, py, -1.35 * open), hinge: [px, py] });
     }
     return out;
@@ -153,13 +168,15 @@ class Relay extends Machine {
       this.gears[i][4] = c.q * 1.3 * (i % 2 ? 1 : -1);
     });
   }
+  get joints() { return [...super.joints, ...this.gears.map((g) => [g, 4])]; }
   aimAt(S, i) { const c = this.chambers[S.n > 60 ? i % this.count : this.active]; return [c.cx, c.cy]; }
   want(S, x, y, i) {
     const many = S.n > 60, c = many ? this.chambers[i % this.count] : this.chambers[this.active];
     return c.state === 'open' ? go(x, y, c.cx, c.cy, 950, many ? 1.6 : 4.2) : null;
   }
   parts() {
-    return this.chambers.flatMap((c) => pincer(c, CX + Math.cos(c.a) * (this.rim(c.a) + 2), CY + Math.sin(c.a) * (this.rim(c.a) + 2), c.a, this.rho + 6));
+    const far = this.beyond < 9 ? [] : this.chambers.map((c) => { const q = this.rim(c.a); return { kind: 'rod', w: 30, pts: [[CX + Math.cos(c.a) * (q + 8), CY + Math.sin(c.a) * (q + 8)], [CX + Math.cos(c.a) * (q + 1500), CY + Math.sin(c.a) * (q + 1500)]] }; });
+    return far.concat(this.chambers.flatMap((c) => pincer(c, CX + Math.cos(c.a) * (this.rim(c.a) + 2), CY + Math.sin(c.a) * (this.rim(c.a) + 2), c.a, this.rho + 6)));
   }
 }
 
@@ -181,7 +198,8 @@ class Scissors extends Machine {
   }
   update(S, dt) {
     this.hot *= Math.exp(-5 * dt); this.ghost = Math.max(0, this.ghost - dt);
-    if (this.state === 'sweep') {
+    if (this.state === 'sweep' && S.closing) this.u = Math.min(1, this.u + dt / 0.5);
+    else if (this.state === 'sweep') {
       this.u -= dt / 0.66;
       let k = 0; for (let i = 0; i < S.n; i++) if (this.between(S.x[i], S.y[i])) k++;
       const wedge = (this.L * this.L * (this.gaps[0] + this.gaps[1])) / 2;
@@ -190,7 +208,7 @@ class Scissors extends Machine {
         const a = this.meet;
         this.batch = S.capture((x, y) => this.between(x, y, 0.05), CX + Math.cos(a) * 200, CY + Math.sin(a) * 200, 200);
         this.state = 'crush'; this.from = this.u; this.v = 0; this.final = !!this.batch && S.bite(CX + Math.cos(a) * 200, CY + Math.sin(a) * 200);
-        S.sound('clank', this.batch ? 0.7 : 0.3, 1.05 - 0.2 * S.fill); if (this.batch) { S.sound('crunch', 0.6); for (const it of this.batch.items) { it.d = Math.hypot(it.x - CX, it.y - CY); let q = Math.atan2(it.y - CY, it.x - CX) - a; it.q = ((q + Math.PI) % TAU + TAU) % TAU - Math.PI; } }
+        S.sound('m-hit', this.batch ? 1 : 0.4, 1.05 - 0.12 * S.fill); if (this.batch) { S.sound('m-press', 0.6 + 0.4 * S.fill, 1.1 - 0.2 * S.fill); for (const it of this.batch.items) { it.d = Math.hypot(it.x - CX, it.y - CY); let q = Math.atan2(it.y - CY, it.x - CX) - a; it.q = ((q + Math.PI) % TAU + TAU) % TAU - Math.PI; } }
       }
       if (this.u < 0.02) this.flip(S);
     } else {
@@ -204,7 +222,9 @@ class Scissors extends Machine {
     }
     this.gears[0][4] = this.u * 2.4;
   }
-  flip(S) { this.meet = (this.meet + Math.PI) % TAU; this.lean = S.rng.range(-0.55, 0.55); this.u = 1; this.state = 'sweep'; this.ghost = 0.1; }
+  flip(S) { this.meet = (this.meet + Math.PI) % TAU; this.lean = S.rng.range(-0.55, 0.55); this.u = 1; this.state = 'sweep'; this.ghost = 0.1; S.sound('m-up', 0.8, 0.8); }
+  carryOn() { this.shiver = 0; this.batch = null; this.final = false; if (this.state === 'crush') { this.from = this.u; this.v = 1; } }
+  get joints() { return [[this, 'meet', TAU], [this, 'lean'], [this, 'u'], [this.gears[0], 4, TAU / 12]]; }
   // Each ball splits to both sides of the blades, one new colour per side.
   split(S) {
     const { items } = this.batch, k = items.length, extra = S.room(k) - k, A = S.nextColor(items), B = S.nextColor(items), a = this.meet;
@@ -237,10 +257,13 @@ class Mill extends Machine {
   get heat() { return this.hot; }
   local(x, y) { const c = Math.cos(-this.tilt), s = Math.sin(-this.tilt), dx = x - CX, dy = y - CY; return [dx * c - dy * s, dx * s + dy * c]; }
   world(x, y) { const c = Math.cos(this.tilt), s = Math.sin(this.tilt); return [CX + x * c - y * s, CY + x * s + y * c]; }
+  // It keeps turning, just so fast that it ends in the position of the first picture.
+  roll(S) { const T = S.wholeEnd; if (this.v === undefined) { const step = TAU / 6, way = this.dir * 4.4 * T; this.v = (Math.round((this.spin + way) / step) * step - this.spin) / T; this.spin0 = this.spin; } this.spin = this.spin0 + this.v * S.tau; }
+  get joints() { return [[this, 'tilt', TAU]]; }
   update(S, dt) {
-    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1, this.dir, 0.12); this.spin += this.speed * dt * (2.2 + 2.4 * S.fill + 5 * S.strength); S.bite();
+    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1, this.dir, 0.12); if (S.phase === 'after') this.roll(S); else this.spin += this.speed * dt * (2.2 + 2.4 * S.fill + 5 * S.strength); S.bite();
     // Full: they squeeze in one by one. In the last moment a whole handful goes through at once.
-    const most = !S.brim || S.strength > 0.6 ? 5 : 1, hold = S.strength > 0.6 && S.strength < 1;
+    const most = S.closing ? 0 : !S.brim || S.strength > 0.6 ? 5 : 1, hold = S.strength > 0.6 && S.strength < 1;
     let near = 1e9, face = null;
     for (let i = 0; i < S.n; i++) { if (S.age[i] < 0.35) continue; const x = S.x[i] + S.vx[i] * 0.2 - CX, y = S.y[i] + S.vy[i] * 0.2 - CY, d = Math.hypot(x, y); if (d > 90 && d < near) { near = d; face = Math.atan2(y, x); } }
     if (face !== null) { let d = face + Math.PI / 2 - this.tilt; d = ((d + Math.PI / 2) % Math.PI + Math.PI) % Math.PI - Math.PI / 2; const top = lerp(2.6, 0.25, clamp(S.fill / 0.12)); this.turning = lerp(this.turning || 0, clamp(d * 5, -top, top), 0.15); }
@@ -250,10 +273,11 @@ class Mill extends Machine {
     if (!this.nip.length && waiting[this.dir > 0 ? 1 : 0] > 1.6 * waiting[this.dir > 0 ? 0 : 1]) this.dir = -this.dir;
     let took = 0;
     for (let i = S.n - 1; i >= 0 && took < most; i--) {
+      if (S.dead[i] || S.z[i] > 0) continue;
       const [lx, ly] = this.local(S.x[i], S.y[i]);
       if (Math.abs(lx) < 74 && ly * this.dir > -138 && ly * this.dir < -10 && S.age[i] > 0.12) { this.nip.push({ x: S.x[i], y: S.y[i], lx, ly, c: S.color[i], s: S.size[i], a: 0, t: 0 }); S.remove(i); took++; }
     }
-    if (took) { this.hot = Math.min(1, this.hot + 0.12 * took); S.sound('tick', 0.4, 0.7 + S.rng.f() * 0.4); }
+    if (took) { this.hot = Math.min(1, this.hot + 0.12 * took); S.sound('knock', 0.6, 1.1 + S.rng.f() * 0.5); }
     for (const b of this.nip) { b.t += dt / 0.2; if (hold) b.t = Math.min(b.t, 0.6); else if (S.strength >= 1) b.t = 1; const u = clamp(b.t); [b.x, b.y] = this.world(b.lx * (1 - u) ** 2, lerp(b.ly, 78 * this.dir, u)); }
     // The colour slides through the rainbow as the mill turns.
     const out = this.nip.filter((b) => b.t >= 1); this.nip = this.nip.filter((b) => b.t < 1);
@@ -268,8 +292,8 @@ class Mill extends Machine {
       if (S.strength >= 1) { S.fuse = true; S.boost = this.world(0, 105 * this.dir); }
       this.count += out.length; const [x, y] = this.world(0, 105 * this.dir);
       S.burst(x, y, Math.min(6, out.length + 1), 520, { color: c });
-      if (S.n < 60 || this.count > 22 + 60 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('burst', 0.5, 1.2 - 0.3 * S.fill); S.sound('chime', 0.25, 2 ** ([0, 2, 4, 7, 9][S.crushes % 5] / 12)); }
-      S.sound('pop', 0.35, 0.8 + S.rng.f() * 0.6);
+      if (S.n < 60 || this.count > 22 + 60 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('m-press', 0.5, 1.25 - 0.3 * S.fill); S.sound('burst', 0.5, 1.2 - 0.3 * S.fill, 0, out.length); }
+      else S.sound('pop', 0.45, 0.8 + S.rng.f() * 0.6);
     }
   }
   aimAt(S, i) { return this.world(0, this.local(S.x[i], S.y[i])[1] < 0 ? -70 : 70); }
@@ -284,7 +308,7 @@ class Mill extends Machine {
   get gears() { const a = this.spin + this.shiver, [x1, y1] = this.world(-this.gap, 0), [x2, y2] = this.world(this.gap, 0); return [[x1, y1, this.r, 18, a], [x2, y2, this.r, 18, -a + Math.PI / 18]]; }
   set gears(v) { /* the mill computes its own */ }
   colliders() { return this.gears.map(([x, y]) => ({ ax: x, ay: y, bx: x, by: y, r: this.r + 9 })); }
-  parts() { return this.gears.map(([x, y]) => ({ kind: 'rod', w: 20, pts: [[x, y], [x + (x - CX) * 2.4, y + (y - CY) * 2.4]] })); }
+  parts() { return this.gears.map(([x, y]) => ({ kind: 'rod', w: 20, pts: [[x, y], [x + (x - CX) * (this.beyond > 9 ? 9 : 2.4), y + (y - CY) * (this.beyond > 9 ? 9 : 2.4)]] })); }
 }
 
 // ---- 5. Rams: hydraulic presses from four sides, two at a time ---------------------------------------------
@@ -317,7 +341,7 @@ class Rams extends Machine {
     for (const c of this.chambers) for (const s of [1, -1]) {
       const a = c.a + (s < 0 ? Math.PI : 0), X = c.q <= 1 ? lerp(this.rim(a) - this.gap, this.lip + 10, c.q) : lerp(this.lip + 10, 26, c.q - 1);
       const w = (x, y) => [CX + Math.cos(a) * x - Math.sin(a) * y, CY + Math.sin(a) * x + Math.cos(a) * y], lip = X > 300 ? 20 : lerp(this.lip, 20, clamp((X - 160) / 140));
-      out.push({ kind: 'rod', w: 34, pts: [w(X, 0), w(R + 330, 0)] });
+      out.push({ kind: 'rod', w: 34, pts: [w(X, 0), w(R + Math.max(330, this.beyond), 0)] });
       out.push({ kind: 'arm', w: T, solid: c.ghost <= 0, pts: [w(X - lip, -this.h), w(X, -this.h * 0.96), w(X, 0), w(X, this.h * 0.96), w(X - lip, this.h)] });
     }
     return out;
@@ -354,24 +378,26 @@ class Crane extends Machine {
   }
   update(S, dt) {
     const c = this.chambers[0]; c.update(S, dt);
+    if (c.state === 'open' && S.closing) return;
     if (c.state === 'open') {
       if (!this.to) {
-        this.prey = this.crowd(S); this.fromPos = [this.x, this.y]; this.trip = 0; S.sound('servo', 0.4, 1.3);
+        this.prey = this.crowd(S); this.fromPos = [this.x, this.y]; this.trip = 0; S.sound('m-turn', 1, 1.1);
       }
       this.trip += dt / 0.46; const u = smooth(this.trip), [px, py] = this.lead(S, Math.min(this.prey, S.n - 1), (Math.max(0, 1 - this.trip) * 0.46 + 0.17) / (S.rate || 1));
       this.to = [CX + px, CY + py];
       this.x = lerp(this.fromPos[0], this.to[0], u); this.y = lerp(this.fromPos[1], this.to[1], u);
       this.lift = this.trip < 0.86 ? Math.min(1, this.lift + dt * 9) : 1 - smooth((this.trip - 0.86) / 0.14);
-      if (this.trip >= 1) { this.lift = 0; this.to = null; c.cx = this.x; c.cy = this.y; S.sound('thud', 0.4, 1.3); c.close(S); }
+      if (this.trip >= 1) { this.lift = 0; this.to = null; c.cx = this.x; c.cy = this.y; S.sound('m-thud', 0.7, 1.3); c.close(S); }
     } else this.lift = 0;
   }
+  get joints() { return [...super.joints, [this, 'x'], [this, 'y'], [this, 'lift']]; }
   want(S, x, y) {
     if (!this.to || S.fill > 0.45) return null;
     return go(x, y, this.to[0], this.to[1], 330, 1.5 * (1 - S.fill)); }
   rest() { this.lift = 0; }
   parts() {
     const c = this.chambers[0], { x, y } = this, up = 1 + 0.12 * this.lift, rho = (this.rho + 8) * up, d = c.q <= 1 ? 74 * (1 - c.q) : -0.66 * rho * (c.q - 1), solid = c.ghost <= 0 && this.lift < 0.25, out = [];
-    out.push({ kind: 'rod', w: 17, under: true, pts: [[-40, y], [1120, y]] }, { kind: 'rod', w: 17, under: true, pts: [[x, CY - R - 330], [x, CY + R + 330]] });
+    out.push({ kind: 'rod', w: 17, under: true, pts: [[-40, y], [1120, y]] }, { kind: 'rod', w: 17, under: true, pts: [[x, CY - R - Math.max(330, this.beyond)], [x, CY + R + Math.max(330, this.beyond)]] });
     for (const s of [-1, 1]) out.push({ kind: 'arm', w: T * up, lift: this.lift, solid, pts: arc(x + s * d, y, rho, s > 0 ? -Math.PI / 2 : Math.PI / 2, s > 0 ? Math.PI / 2 : Math.PI * 1.5, 11) });
     return out;
   }
@@ -389,18 +415,19 @@ class Jaws extends Machine {
   local(x, y) { const c = Math.cos(this.a), s = Math.sin(this.a), dx = x - CX, dy = y - CY; return [dx * c + dy * s, -dx * s + dy * c]; }
   update(S, dt) {
     const c = this.chambers[0], was = c.state; c.update(S, dt);
-    if (was === 'crush' && c.state === 'reopen') { this.from = this.a; this.next = this.a + this.way * S.rng.range(0.6, 1.5); this.turn = 0; S.sound('servo', 0.35, 0.8); }
+    if (was === 'crush' && c.state === 'reopen') { this.from = this.a; this.next = this.a + this.way * S.rng.range(0.6, 1.5); this.turn = 0; S.sound('m-turn', 0.8, 0.8); }
     if (this.turn < 1) { this.turn = Math.min(1, this.turn + dt / 0.55); this.a = lerp(this.from, this.next, smooth(this.turn)); c.axis = this.a; }
     c.axis = this.a;
     if (c.state === 'open' && this.turn >= 1 && c.wait > 0.1 + 0.45 * (c.slip || 0)) c.close(S);
   }
+  get joints() { return [...super.joints, [this, 'a', Math.PI]]; }
   aimAt() { return [CX, CY]; }
   want(S, x, y, i) { const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return null; return c.state === 'open' || c.state === 'close' ? go(x, y, CX, CY, 420, 1.8 * (1 - 0.6 * S.fill)) : null; }
   parts() {
     const c = this.chambers[0], d = c.q <= 1 ? 285 * (1 - c.q) : -this.belly * 0.62 * (c.q - 1), out = [];
     for (const s of [0, Math.PI]) {
       const a = this.a + s, ox = CX + Math.cos(a) * (d - this.flat), oy = CY + Math.sin(a) * (d - this.flat), tip = d - this.flat + this.rho;
-      out.push({ kind: 'rod', w: 30, pts: [[CX + Math.cos(a) * tip, CY + Math.sin(a) * tip], [CX + Math.cos(a) * (this.rim(a) + 6), CY + Math.sin(a) * (this.rim(a) + 6)]] });
+      out.push({ kind: 'rod', w: 30, pts: [[CX + Math.cos(a) * tip, CY + Math.sin(a) * tip], [CX + Math.cos(a) * (this.rim(a) + this.beyond), CY + Math.sin(a) * (this.rim(a) + this.beyond)]] });
       out.push({ kind: 'arm', w: T + 4, solid: c.ghost <= 0, pts: arc(ox, oy, this.rho, a - this.half, a + this.half, 12) });
     }
     return out;
@@ -420,14 +447,16 @@ class Carousel extends Machine {
   update(S, dt) {
     for (const c of this.chambers) c.update(S, dt);
     this.gears[0][4] = -this.base * 2;
-    if (!this.chambers.every((c) => c.state === 'open')) { this.lift = 0; return; }
+    if (S.closing || !this.chambers.every((c) => c.state === 'open')) { this.lift = 0; return; }
     if (this.turn >= 1) {
-      this.from = this.base; this.next = this.hunt(S); this.turn = 0; S.sound('servo', 0.4, 1.1);
+      this.from = this.base; this.next = this.hunt(S); this.turn = 0; S.sound('m-turn', 1, 1.05);
     }
     this.turn = Math.min(1, this.turn + dt / 0.5); this.base = lerp(this.from, this.next, smooth(this.turn)); this.place();
     this.lift = this.turn < 0.84 ? Math.min(1, this.lift + dt * 9) : 1 - smooth((this.turn - 0.84) / 0.16);
-    if (this.turn >= 1) { this.lift = 0; S.sound('thud', 0.45, 1.1); S.shake += 3; for (const c of this.chambers) c.close(S); }
+    if (this.turn >= 1) { this.lift = 0; S.sound('m-thud', 0.7, 1.1); S.shake += 3; for (const c of this.chambers) c.close(S); }
   }
+  get joints() { return [...super.joints, [this, 'base', TAU / 3], [this, 'lift'], [this.gears[0], 4, TAU / 16]]; }
+  settle() { this.place(); }
   // Tries a few angles and picks the one with the most balls under the claws.
   hunt(S) {
     const lead = 0.62 / (S.rate || 1), way = S.rng.sign(); let best = this.base + way, score = -1;
@@ -467,12 +496,13 @@ class Star extends Machine {
   }
   update(S, dt) {
     const c = this.chambers[0], was = c.state; c.update(S, dt);
-    if (was === 'crush' && c.state === 'reopen') { S.shake += 5; S.sound('thud', 0.5, 0.9); }
+    if (was === 'crush' && c.state === 'reopen') { S.shake += 5; S.sound('m-thud', 0.8, 0.9); }
     // On a round wall the whole press turns while it opens.
-    if (this.round && was === 'crush' && c.state === 'reopen') { this.from = this.base; this.next = this.base + this.way * S.rng.range(0.35, 0.9); this.turn = 0; S.sound('servo', 0.3, 0.8); }
+    if (this.round && was === 'crush' && c.state === 'reopen') { this.from = this.base; this.next = this.base + this.way * S.rng.range(0.35, 0.9); this.turn = 0; S.sound('m-turn', 0.7, 0.8); }
     if (this.turn < 1) { this.turn = Math.min(1, this.turn + dt / 0.42); this.base = lerp(this.from, this.next, smooth(this.turn)); }
     if (this.turn >= 1 && c.ready(S, 0.5, 0.6)) c.close(S);
   }
+  get joints() { return [...super.joints, [this, 'base', TAU / this.count]]; }
   aimAt() { return [CX, CY]; }
   want(S, x, y, i) {
     const c = this.chambers[0]; if (slips(S, i, c.round, c.slip)) return go(x, y, CX + (x - CX) * 2, CY + (y - CY) * 2, 220, 1);
@@ -512,7 +542,7 @@ const RING_TEETH = 80;
 
 class Roller extends Machine {
   constructor(recipe, S) {
-    super(recipe); this.gravity = 1150; this.teeth = RING_TEETH; this.dir = S.rng.sign(); this.th = Math.PI / 2 - this.dir * S.rng.range(2.3, 2.7); this.hot = 0; this.nip = []; this.count = 0; this.start = [CX, CY - 60];
+    super(recipe); this.gravity = 1150; this.teeth = RING_TEETH; this.dir = S.rng.sign(); this.th = Math.PI / 2 - this.dir * S.rng.range(2.3, 2.7); this.hot = 0; this.nip = []; this.count = 0; this.start = [CX, CY - 60]; this.home = this.th;
     const pitch = R + 10, unit = pitch / RING_TEETH; let off = 0, last = null;
     this.train = [22, 17, 13, 10].map((z) => {
       const r = z * unit, d = pitch - r;
@@ -521,21 +551,24 @@ class Roller extends Machine {
     });
   }
   get heat() { return this.hot; }
+  get joints() { return []; }
+  // After the explosion it rolls on, just so fast that it ends where the video began.
+  roll(S) { const T = S.wholeEnd; if (this.v === undefined) { let d = ((this.dir * (this.home - this.th)) % TAU + TAU) % TAU; if (d < 1.7 * T - Math.PI) d += TAU; this.v = d / T; this.th0 = this.th; } this.th = this.th0 + this.dir * this.v * S.tau; }
   // Rolling without slipping: the teeth always fit into the teeth of the wall.
   place(g) { const a = this.th - this.dir * g.off; return [CX + Math.cos(a) * g.d, CY + Math.sin(a) * g.d, (-a * (RING_TEETH - g.z)) / g.z + Math.PI / g.z, a]; }
   update(S, dt) {
-    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1.7, 1.45 + 1.1 * S.strength, 0.05); this.th += this.dir * this.speed * dt;
-    const b = S.r, out = [], most = !S.brim || S.strength > 0.6 ? 6 : 1; if (S.brim && S.t - S.brim > 0.95) S.bite(); // the pile needs a moment to rise to the top
+    this.hot *= Math.exp(-4 * dt); this.speed = lerp(this.speed ?? 1.7, 1.45 + 1.1 * S.strength, 0.05); if (S.phase === 'after') this.roll(S); else this.th += this.dir * this.speed * dt;
+    const b = S.r, out = [], most = S.closing ? 0 : !S.brim || S.strength > 0.6 ? 6 : 1; if (S.brim && S.t - S.brim > 0.95) S.bite(); // the pile needs a moment to rise to the top
     this.train.forEach((g, k) => {
       const [x, y] = this.place(g), reach = g.r + 10 + b; let took = 0;
       // Pinched: touching the gear and the wall at the same time.
       for (let i = S.n - 1; i >= 0 && took < most; i--) {
-        if (S.age[i] < 0.3) continue;
+        if (S.age[i] < 0.3 || S.dead[i] || S.z[i] > 0) continue;
         const dx = S.x[i] - x, dy = S.y[i] - y; if (dx * dx + dy * dy > (reach + 5) ** 2) continue;
         const px = S.x[i] - CX, py = S.y[i] - CY, d = Math.hypot(px, py); if (d < R - b * 2.3) continue;
         this.nip.push({ x: S.x[i], y: S.y[i], ux: px / d, uy: py / d, d, k, c: S.color[i], s: S.size[i], a: 0, t: 0 }); S.remove(i); took++;
       }
-      if (took) { this.hot = Math.min(1, this.hot + 0.1 * took); S.sound('crunch', 0.22 + 0.03 * took, 1.5 - 0.4 * S.fill + S.rng.f() * 0.3, (x - CX) / 600); S.shake += 1.5; }
+      if (took) { this.hot = Math.min(1, this.hot + 0.1 * took); S.sound('m-grind', 0.45 + 0.06 * took, 1.5 - 0.4 * S.fill + S.rng.f() * 0.3, (x - CX) / 600); S.shake += 1.5; }
     });
     // A ball that sinks into the notch between two gears is thrown out by their teeth.
     if (S.fill < 0.3) for (let i = 0; i < S.n; i++) {
@@ -543,7 +576,7 @@ class Roller extends Machine {
       const px = CX - S.x[i], py = CY - S.y[i], d = Math.hypot(px, py); if (touch < 2 || d > R - b * 2.3 || d < 1) continue;
       const q = S.rng.range(-0.5, 0.5), v = S.rng.range(520, 760), ux = px / d, uy = py / d;
       // On top of the speed at which the gears themselves travel, or they would catch it again.
-      const w = this.dir * this.speed * (S.rate || 1) * d; S.vx[i] = (ux * Math.cos(q) - uy * Math.sin(q)) * v + uy * w; S.vy[i] = (uy * Math.cos(q) + ux * Math.sin(q)) * v - ux * w; if (S.n < 30) { S.sound('bounce', 0.4, 0.8); S.burst(S.x[i], S.y[i], 4, 380, { color: -1, size: 4 }); }
+      const w = this.dir * this.speed * (S.rate || 1) * d; S.vx[i] = (ux * Math.cos(q) - uy * Math.sin(q)) * v + uy * w; S.vy[i] = (uy * Math.cos(q) + ux * Math.sin(q)) * v - ux * w; if (S.n < 30) { S.sound('knock', 0.6, 0.8); S.burst(S.x[i], S.y[i], 4, 380, { color: -1, size: 4 }); }
     }
     // The gear rolls over them; when it has passed there are two of each.
     for (const it of this.nip) {
@@ -563,8 +596,8 @@ class Roller extends Machine {
       } });
       const it = out[0], x = CX + it.ux * R, y = CY + it.uy * R; this.count += out.length; if (S.strength >= 1) { S.fuse = true; S.boost = [x, y]; }
       S.burst(x, y, Math.min(8, out.length + 2), 620, { color: c });
-      if (S.n < 60 || this.count > 20 + 70 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('burst', 0.5, 1.25 - 0.35 * S.fill, it.ux * 0.7); S.sound('chime', 0.25, 2 ** ([0, 2, 4, 7, 9][S.crushes % 5] / 12), it.ux * 0.7); }
-      S.sound('pop', 0.35, 0.8 + S.rng.f() * 0.6, it.ux * 0.7);
+      if (S.n < 60 || this.count > 20 + 70 * S.fill) { this.count = 0; S.tint = c; S.shock(x, y, { size: 150, color: c, width: 9 }); S.pulse = Math.max(S.pulse, 0.5); S.shake += 4; S.crushes++; S.sound('m-press', 0.5, 1.2 - 0.3 * S.fill, it.ux * 0.7); S.sound('burst', 0.5, 1.25 - 0.35 * S.fill, it.ux * 0.7, out.length); }
+      else S.sound('pop', 0.35, 0.8 + S.rng.f() * 0.6, it.ux * 0.7);
     }
   }
   strain(S, u) { this.shiver = Math.sin(S.t * 47) * 0.004 * u; this.hot = Math.max(this.hot, u); }

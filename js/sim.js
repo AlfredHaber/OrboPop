@@ -47,7 +47,7 @@ export class Sim {
     this.x = f(); this.y = f(); this.vx = f(); this.vy = f();
     this.size = f(); this.age = f(); this.ang = f(); this.rad = f();
     this.z = f(); this.vz = f();
-    this.color = new Uint8Array(cap); this.dead = new Uint8Array(cap);
+    this.color = new Uint8Array(cap); this.dead = new Uint8Array(cap); this.group = new Uint8Array(cap); this.late = 0;
     this.next = new Int32Array(cap); this.head = new Int32Array(1);
     this.n = 0;
 
@@ -55,6 +55,7 @@ export class Sim {
     this.events = [];    // sounds starting on this frame
     this.parts = []; this.shocks = []; this.shards = []; this.debris = []; this.pops = [];
     this.shake = 0; this.flash = 0; this.pulse = 0; this.tension = 0; this.fill = 0;
+    this.jolt = 0; this.closing = false; this.works = recipe.finish === 'works' && !CREATURES[recipe.ending]; // the machine survives the explosion
     this.ring = 1; this.hole = 0; this.show = 1; this.ballShow = 1; this.swell = 1;
     this.tint = 0; this.crushes = 0; this.lastColor = -1; this.marks = new Set();
 
@@ -112,7 +113,8 @@ export class Sim {
 
   // ---- effects used by the machines ------------------------------------------
 
-  sound(name, gain = 1, rate = 1, pan = 0) { if (this.events.length < 14) this.events.push({ name, gain, rate, pan }); }
+  // k: how many balls it is about.
+  sound(name, gain = 1, rate = 1, pan = 0, k = 1) { if (this.events.length < 18) this.events.push({ name, gain, rate, pan, k }); }
   spark(x, y, vx, vy, o = {}) {
     if (this.parts.length > 460) return;
     this.parts.push({ x, y, vx, vy, age: 0, life: 0.5, size: 5, color: 0, drag: 2.5, g: 0, ...o });
@@ -130,9 +132,9 @@ export class Sim {
 
   // Takes every ball that is really inside the machine at this moment.
   capture(inside, cx, cy, room) {
-    const items = [];
+    const items = []; if (this.phase === 'after' && !this.hungry) return null;
     for (let i = this.n - 1; i >= 0; i--) {
-      if (!inside(this.x[i], this.y[i])) continue;
+      if (this.dead[i] || this.z[i] > 0 || !inside(this.x[i], this.y[i])) continue;
       items.push({ x: this.x[i], y: this.y[i], c: this.color[i], s: this.size[i], a: this.ang[i] });
       this.remove(i);
     }
@@ -144,7 +146,7 @@ export class Sim {
   remove(i) {
     const j = --this.n;
     if (i === j) return;
-    for (const a of [this.x, this.y, this.vx, this.vy, this.size, this.age, this.ang, this.color, this.z, this.vz, this.dead]) a[i] = a[j];
+    for (const a of [this.x, this.y, this.vx, this.vy, this.size, this.age, this.ang, this.color, this.z, this.vz, this.dead, this.group]) a[i] = a[j];
   }
 
   // A colour far from both the crushed balls and the previous split.
@@ -166,7 +168,7 @@ export class Sim {
     const i = this.n++;
     this.x[i] = x; this.y[i] = y; this.vx[i] = vx; this.vy[i] = vy;
     this.size[i] = this.rng.range(0.93, 1.04); this.age[i] = 0; this.ang[i] = this.rng.range(0, TAU);
-    this.color[i] = color; this.dead[i] = 0; this.z[i] = 0; this.vz[i] = 0;
+    this.color[i] = color; this.dead[i] = 0; this.z[i] = 0; this.vz[i] = 0; this.group[i] = this.late;
   }
 
   release(b, { dir = null, speed = 640 } = {}) {
@@ -192,9 +194,7 @@ export class Sim {
     this.shock(x, y, { size: 70 + 130 * big, width: 7, color: -1, life: 0.3 });
     this.burst(x, y, 10 + Math.round(26 * big), 500 + 700 * big, { color });
     const pan = (x - CX) / 600;
-    this.sound('burst', 0.55 + 0.4 * big, 1.35 - 0.5 * big, pan);
-    this.sound('chime', 0.3, 2 ** ([0, 2, 4, 7, 9][this.crushes % 5] / 12 + Math.floor(this.crushes / 5) * 0.25 - 0.25), pan);
-    for (let i = 0; i < Math.min(5, k); i++) this.sound('pop', 0.35, 0.8 + this.rng.f() * 0.7, pan);
+    this.sound('burst', 0.55 + 0.4 * big, 1.35 - 0.5 * big, pan, k);
   }
 
   // ---- one frame -----------------------------------------------------------------------
@@ -202,7 +202,7 @@ export class Sim {
   step() {
     this.events.length = 0;
     this.frame++; this.t = this.frame * DT;
-    this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT);
+    this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT); this.jolt *= Math.exp(-7 * DT); this.touched = 0;
     let dt = DT;
     if (this.phase === 'play') this.playFrame();
     else if (this.phase === 'burst') this.burstFrame();
@@ -241,7 +241,7 @@ export class Sim {
     const p = this.machine.aimAt(this, 0) || [CX, CY], dx = p[0] - this.x[0], dy = p[1] - this.y[0];
     const rng = makeRng(this.recipe.seed + 7919 * this.recipe.kick);
     const a = (Math.hypot(dx, dy) < 60 ? rng.range(0, TAU) : Math.atan2(dy, dx)) + rng.sign() * rng.range(0.1, 0.6);
-    this.vx[0] = Math.cos(a) * SPEED; this.vy[0] = Math.sin(a) * SPEED; this.sound('bounce', 0.4, 0.8);
+    this.vx[0] = Math.cos(a) * SPEED; this.vy[0] = Math.sin(a) * SPEED; this.sound('knock', 0.4, 0.8);
   }
 
   steer() {
@@ -326,7 +326,7 @@ export class Sim {
 
   moveColliders() {
     const cols = this.machine.colliders(), prev = this.cols, same = prev.length === cols.length;
-    const v = (a, b) => (same ? clamp((a - b) * FPS, -1700, 1700) : 0);
+    const v = (a, b) => (same ? clamp(((a - b) * FPS) / (this.speed || 1), -1700, 1700) : 0);
     cols.forEach((c, i) => {
       const p = prev[i];
       c.vax = v(c.ax, p?.ax); c.vay = v(c.ay, p?.ay); c.vbx = v(c.bx, p?.bx); c.vby = v(c.by, p?.by);
@@ -392,6 +392,7 @@ export class Sim {
           if (vn > 0) { vx[i] -= (1 + e) * vn * nx; vy[i] -= (1 + e) * vn * ny; this.wallHit(i, nx, ny, vn); }
         }
       } else {
+        if (this.works) for (const c of this.cols) this.collide(c);
         for (let i = 0; i < n; i++) {
           if (x[i] < 0) { x[i] = 0; vx[i] *= -0.3; } else if (x[i] > W) { x[i] = W; vx[i] *= -0.3; }
           if (y[i] < 0) { y[i] = 0; vy[i] *= -0.3; } else if (y[i] > H) { y[i] = H; vy[i] *= -0.3; }
@@ -430,7 +431,7 @@ export class Sim {
     const { x, y, vx, vy, n } = this, { bounce } = this.recipe;
     if (bounce !== null) { vx[i] *= bounce; vy[i] *= bounce; }
     if (vn > 140) {
-      this.tick(vn, nx);
+      this.touch(vn, nx); this.jolt = Math.min(1, this.jolt + 1 / Math.sqrt(n));
       if (this.total < 30) this.shock(x[i] + nx * this.rad[i], y[i] + ny * this.rad[i], { size: 40, width: 7, life: 0.24, color: this.color[i] });
     }
     if (this.lucky) this.luck(i);
@@ -441,9 +442,15 @@ export class Sim {
     if (Math.cos(a) * nx + Math.sin(a) * ny < -0.12) { vx[i] = Math.cos(a) * sp; vy[i] = Math.sin(a) * sp; }
   }
 
-  tick(v, pan) {
-    if (this.events.length > 3 || (this.n > 10 && this.rng.f() > 10 / this.n)) return;
+  // A ball touches the border.
+  touch(v, pan) {
+    if (this.touched > 1 || (this.n > 10 && this.rng.f() > 10 / this.n)) return; this.touched++;
     this.sound(this.n < 10 ? 'bounce' : 'tick', clamp(v / 1500, 0.1, 0.45), 0.9 + this.rng.f() * 0.5, pan * 0.7);
+  }
+  // A ball knocks against the machine, or against another ball.
+  tick(v, pan) {
+    if (this.events.length > 5 || (this.n > 10 && this.rng.f() > 10 / this.n)) return;
+    this.sound('knock', clamp(v / 1500, 0.1, 0.45), 1.4 + this.rng.f() * 0.7, pan * 0.7);
   }
 
   pair(i, j) {
@@ -466,7 +473,7 @@ export class Sim {
     const ex = c.bx - c.ax, ey = c.by - c.ay, L2 = ex * ex + ey * ey;
     for (let i = 0; i < n; i++) {
       const X = x[i], Y = y[i];
-      if (X < c.x0 || X > c.x1 || Y < c.y0 || Y > c.y1) continue;
+      if (X < c.x0 || X > c.x1 || Y < c.y0 || Y > c.y1 || this.z[i] > 0 || this.dead[i]) continue;
       const px = X - c.ax, py = Y - c.ay, u = L2 > 0 ? clamp((px * ex + py * ey) / L2) : 0;
       const dx = px - ex * u, dy = py - ey * u, m = c.r + rad[i], d2 = dx * dx + dy * dy;
       if (d2 >= m * m || d2 === 0) continue;
@@ -483,7 +490,7 @@ export class Sim {
     // Whatever is still inside the machine comes out as well, doubled like all the others.
     for (const b of this.batches) for (const it of b.items) for (const s of [-1, 1]) this.add(it.x + s * this.r * 0.5, it.y, 0, 0, it.c);
     this.batches = []; this.cols = []; this.speed = 1; this.tau = 0; this.marks.clear();
-    this.events = this.events.filter((e) => e.name !== 'pop' && e.name !== 'chime'); // room for the big one
+    this.events = this.events.filter((e) => e.name !== 'pop' && e.name !== 'knock'); // room for the big one
     if (this.guest) {
       this.phase = 'burst'; this.shatter(); this.sound('boom', 1.15); this.sound('firework', 0.8, 0.7); this.flash = 0.42; this.shake = 60; const [bx, by] = this.boost;
       this.shock(bx, by, { size: 900, life: 0.6, width: 44, color: -1 }); this.shock(bx, by, { size: 620, life: 0.8, width: 26, color: this.tint }); this.burst(bx, by, 120, 1700, { size: 11, life: 0.8, color: -1, drag: 1.8 });
@@ -491,6 +498,7 @@ export class Sim {
       return;
     }
     this.phase = 'after'; this.tEnd = ENDING_TIME[this.recipe.ending]; this.tension = 0;
+    if (this.works) { this.last = null; this.brim = 0; this.fuse = false; this.machine.carryOn(); }
     if (this.recipe.ending !== 'chain') this.breakRing(1);
     this[this.recipe.ending + 'Start'](this.rng);
   }
@@ -499,7 +507,7 @@ export class Sim {
 
   breakRing(power) {
     const { rng } = this, [bx, by] = this.recipe.ending === 'chain' ? [CX, CY] : this.boost;
-    if (this.show > 0) this.shatter();
+    if (this.show > 0 && !this.works) this.shatter();
     this.ring = 0; this.flash = 0.5 * power; this.shake = 70 * power; this.sound('boom', 1);
     this.shock(bx, by, { size: 1500, life: 0.9, width: 60, color: -1 });
     this.shock(bx, by, { size: 1000, life: 1.1, width: 34, color: this.tint });
@@ -511,7 +519,7 @@ export class Sim {
   }
   // The machine itself comes apart.
   shatter() {
-    const { rng } = this; this.show = 0;
+    const { rng } = this; this.show = 0; this.sound('broke');
     for (const p of this.machine.parts()) {
       const m = p.pts[Math.floor(p.pts.length / 2)], a = Math.atan2(m[1] - CY, m[0] - CX) + rng.range(-0.6, 0.6), v = rng.range(500, 1300);
       this.debris.push({ part: { ...p, pts: p.pts.map(([x, y]) => [x - m[0], y - m[1]]) }, x: m[0], y: m[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200, rot: 0, vr: rng.range(-7, 7), age: 0, g: 900 });
@@ -526,33 +534,56 @@ export class Sim {
     this.speed = lerp(this.speed ?? 1, slow, 0.16);
     const dt = DT * this.speed;
     this.tau += dt;
+    if (this.works && this.tau < this.tEnd) this.workOn(dt);
     if (this.tau < this.tEnd) this[this.recipe.ending](dt, this.tau);
     else this.rebuild(this.tau - this.tEnd);
     return dt;
   }
 
+  // The arena is gone and the balls fly, but nobody stopped the machine. It
+  // catches what is still around and doubles it, until just before the end.
+  get wholeEnd() { return this.tEnd + REBUILD - DT; }
+  workOn(dt) {
+    const { ending } = this.recipe;
+    this.closing = this.tau > this.tEnd - 0.62; this.hungry = this.tau < (ending === 'flood' || ending === 'blackhole' ? 1.05 : this.tEnd - 1.1);
+    this.machine.update(this, dt * 1.25); this.moveColliders();
+  }
+  // Balls bump into the machine while they fly past.
+  dodge() { if (!this.works) return; for (let i = 0; i < this.n; i++) this.rad[i] = this.r * this.size[i]; for (const c of this.cols) this.collide(c); }
+
   rebuild(e) {
     if (!this.marks.has('reset')) {
-      this.marks.add('reset'); this.reset(); this.sound('draw', 0.5); this.hole = 0; this.swell = 1; this.ballShow = 0; this.show = 0;
+      const stays = this.works && this.machine;
+      this.marks.add('reset'); this.reset(); this.sound('draw', 0.5); this.hole = 0; this.swell = 1; this.ballShow = 0; this.show = 0; this.closing = false; this.late = 0; this.dead.fill(0);
+      if (stays) { this.home = this.machine.joints.map(([o, k]) => o[k]); this.machine = stays; }
       this.debris = []; this.shards = [];
     }
     this.ring = smooth(ramp(e, 0, 0.6));
-    this.show = clamp(backOut(ramp(e, 0.2, 0.7)), 0, 1.2);
+    if (this.works) { this.show = 1; this.machine.roll?.(this); this.machine.goHome(this.home, e / 0.95); }
+    else { this.show = clamp(backOut(ramp(e, 0.2, 0.7)), 0, 1.2); if (e > 0.2 && !this.marks.has('back')) { this.marks.add('back'); this.sound('back'); } }
     this.ballShow = clamp(backOut(ramp(e, 0.6, 0.95)), 0, 1.3);
     if (e > 0.6 && !this.marks.has('drop')) { this.marks.add('drop'); this.sound('drop', 0.6, 1.2); }
     if (e >= REBUILD - DT) { this.ring = this.show = this.ballShow = 1; this.done = true; }
   }
 
   // 1. Everything blasts out, a third of it straight at the viewer.
-  blastStart(rng) { for (let i = 0; i < this.n; i++) this.launch(i, rng, 0.36); }
+  blastStart(rng) { for (let i = 0; i < this.n; i++) this.launch(i, rng, this.works ? 0.24 : 0.36); }
   launch(i, rng, near) {
     // The balls that just doubled are the ones that blow it up: they shoot out of the machine.
     const fresh = this.age[i] === 0, [ox, oy] = fresh ? this.boost : [CX, CY], dx = this.x[i] - ox, dy = this.y[i] - oy, a = Math.atan2(dy, dx) + rng.range(-0.18, 0.18);
     const v = fresh ? rng.range(900, 2600) : 500 + 5.2 * Math.hypot(dx, dy) * rng.range(0.6, 1.2);
-    this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v;
-    this.vz[i] = rng.f() < near ? rng.range(0.5, 1.9) : 0;
+    // Some stay behind when the machine is still there: it is not done with them.
+    const lazy = this.works && rng.f() < 0.3 ? 0.16 : 1;
+    this.vx[i] = Math.cos(a) * v * lazy; this.vy[i] = Math.sin(a) * v * lazy - (lazy < 1 ? 120 : 0);
+    this.vz[i] = lazy === 1 && rng.f() < near ? rng.range(0.5, 1.9) : 0;
   }
   blast(dt) {
+    // What the machine did not send away pops in one last wave.
+    const e = this.tau - (this.tEnd - 0.42); let popped = 0;
+    if (this.works && e > 0) {
+      for (let i = 0; i < this.n; i++) if (!this.dead[i] && Math.hypot(this.x[i] - CX, this.y[i] - CY) < e * 3400) { this.dead[i] = 1; popped++; if (this.z[i] <= 0) this.pop(this.x[i], this.y[i], this.r, this.color[i]); }
+      for (let k = 0; k < Math.min(3, popped); k++) this.sound('pop', 0.55, 0.8 + e * 1.2 + this.rng.f() * 0.3, this.rng.range(-0.6, 0.6));
+    }
     const d = Math.exp(-0.35 * dt);
     for (let i = 0; i < this.n; i++) {
       if (this.dead[i]) continue;
@@ -561,6 +592,7 @@ export class Sim {
       this.x[i] += this.vx[i] * dt; this.y[i] += this.vy[i] * dt;
       if (this.y[i] > H + 80 || this.x[i] < -200 || this.x[i] > W + 200) this.dead[i] = 1;
     }
+    this.dodge();
   }
 
   // 2. The ring snaps, the balls swell until they cover the whole screen,
@@ -623,7 +655,7 @@ export class Sim {
   // 4. Colour by colour, each group detonates, faster and faster, then the ring goes.
   chainStart() {
     // It starts with the machine, and with the balls that just came out of it.
-    const groups = new Map(), fresh = []; this.shatter(); this.sound('boom', 0.85, 1.2); this.flash = 0.45; this.shake = 34; this.shock(...this.boost, { size: 620, life: 0.5, width: 30, color: -1 });
+    const groups = new Map(), fresh = []; if (!this.works) this.shatter(); this.sound('boom', 0.85, 1.2); this.flash = 0.45; this.shake = 34; this.shock(...this.boost, { size: 620, life: 0.5, width: 30, color: -1 });
     for (let i = 0; i < this.n; i++) {
       if (this.age[i] === 0 && fresh.length < this.n * 0.3) { fresh.push(i); continue; }
       const wedge = Math.floor((Math.atan2(this.y[i] - CY, this.x[i] - CX) / TAU + 0.5) * 3) % 3;
@@ -637,21 +669,24 @@ export class Sim {
     while (list.length > 10) { const a = list.shift(); list[0] = a.concat(list[0]); list.sort((p, q) => p.length - q.length); }
     list.push(final); if (fresh.length) list.unshift(fresh);
     let t = 0;
-    this.chainList = list.map((ids, k) => { const at = t; t += lerp(0.21, 0.075, k / list.length); return { ids, at }; });
+    // The numbers of the balls change when the machine catches some, so each one remembers its group.
+    this.chainList = list.map((ids, k) => { const at = t; t += lerp(0.21, 0.075, k / list.length); for (const i of ids) this.group[i] = k; return { at }; }); this.late = list.length - 1;
     this.tEnd = t + 1.55;
   }
   chain(dt, tau) {
     this.chainList.forEach((g, k) => this.once('g' + k, g.at, () => {
-      let mx = 0, my = 0; for (const i of g.ids) { mx += this.x[i]; my += this.y[i]; }
-      mx /= g.ids.length; my /= g.ids.length;
-      const c = this.color[g.ids[0]], last = k === this.chainList.length - 1;
-      if (last) { for (const i of g.ids) this.launch(i, this.rng, 0.4); this.breakRing(1); return; }
-      for (const i of g.ids) { this.dead[i] = 1; this.pop(this.x[i], this.y[i], this.r, this.color[i]); if (this.rng.f() < 0.5) { const a = this.rng.range(0, TAU), v = this.rng.range(200, 1100); this.spark(this.x[i], this.y[i], Math.cos(a) * v, Math.sin(a) * v, { color: this.color[i], size: 9, life: this.rng.range(0.3, 0.8) }); } }
+      const ids = []; for (let i = 0; i < this.n; i++) if (this.group[i] === k && !this.dead[i]) ids.push(i); if (!ids.length) ids.push(0);
+      let mx = 0, my = 0; for (const i of ids) { mx += this.x[i]; my += this.y[i]; }
+      mx /= ids.length; my /= ids.length;
+      const c = this.color[ids[0]], last = k === this.chainList.length - 1;
+      if (last) { for (const i of ids) this.launch(i, this.rng, 0.4); this.breakRing(1); return; }
+      for (const i of ids) { this.dead[i] = 1; this.pop(this.x[i], this.y[i], this.r, this.color[i]); if (this.rng.f() < 0.5) { const a = this.rng.range(0, TAU), v = this.rng.range(200, 1100); this.spark(this.x[i], this.y[i], Math.cos(a) * v, Math.sin(a) * v, { color: this.color[i], size: 9, life: this.rng.range(0.3, 0.8) }); } }
       this.tint = c; this.pulse = 1; this.shake = 22 + 3 * k; this.flash = Math.max(this.flash, 0.12);
       this.shock(mx, my, { size: 420, width: 20, color: c });
       this.sound('firework', 0.75, 0.75 + 0.075 * k, (mx - CX) / 600);
     }));
     if (this.marks.has('g' + (this.chainList.length - 1))) this.blast(dt);
+    else if (this.works) for (let s = 0; s < SUBSTEPS; s++) this.physics(dt / SUBSTEPS, 'ring');
   }
 
   // ---- particles -----------------------------------------------------------------------------------

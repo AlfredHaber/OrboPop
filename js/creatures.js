@@ -120,6 +120,7 @@ class Creature {
       if (this.hide >= 1) { this.swapped = true; S.machine = this.next.machine; S.batches = []; S.show = 0; }
     } else { const u = ramp(this.t, this.len - this.tIn, this.len - this.tIn + Math.min(0.32, this.tIn - 0.01)); S.show = smooth(u); this.grow = lerp(1.14, 1, easeOut(u)); }
     if (this.t > this.len - 1) S.tint = S.recipe.firstColor;
+    if (this.under && !this.told) { this.told = true; S.sound('back'); }
     this.act(dt); this.heroMove(before); this.knock();
     if (this.t > this.len - 0.3) S.shake *= 0.75;
     return this.t >= this.len;

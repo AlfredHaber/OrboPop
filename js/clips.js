@@ -1,7 +1,8 @@
 import { RATE } from './sound.js';
+import { MOMENTS, partOf } from './packs.js';
 
 // Your own sounds. They stay on this device: nothing is uploaded anywhere.
-export const MOST = 8, LONGEST = 30, SHORTEST = 0.15; // clips, seconds, seconds
+export const MOST = 16, LONGEST = 30, SHORTEST = 0.15; // clips, seconds, seconds
 const BIGGEST = 120e6, WHOLE = 600; // bytes and seconds of the file it is cut from
 
 let opened = null;
@@ -42,25 +43,27 @@ export async function loadClips() {
   for (const c of await ask((await store('readonly')).getAll())) {
     try {
       if (!ready.has(c.id)) { let pcm = c.pcm; if (!pcm) { const f = await decode(c.data); pcm = cut(f.mono, f.from, Math.min(f.to, f.from + 8)); } ready.set(c.id, bufferOf(pcm)); }
-      const buffer = ready.get(c.id); out.push({ id: c.id, title: c.title, when: c.when, how: c.how || 'stack', name: `clip${c.id}-${c.version || 0}`, buffer, seconds: buffer.duration });
+      const buffer = ready.get(c.id), part = c.part || partOf(c.when); out.push({ id: c.id, title: c.title, part, when: c.when in MOMENTS[part] ? c.when : Object.keys(MOMENTS[part])[0], how: c.how || 'stack', name: `clip${c.id}-${c.version || 0}`, buffer, seconds: buffer.duration });
     } catch { /* cannot be played here */ }
   }
   return out;
 }
 
 // Something to cut: a new file, or a sound that was added before.
-export async function openFile(file) {
+export async function openFile(file, part) {
   if (file.size > BIGGEST) throw new Error('is too big');
   const data = await file.arrayBuffer(), f = await decode(data);
   // Short clips are used whole. From a long one it takes the first few seconds.
-  return { title: file.name.replace(/\.\w+$/, '').slice(0, 60), data, ...f, start: f.from, stop: f.to - f.from <= 8 ? f.to : f.from + 3, when: 'split', how: 'stack' };
+  // A background sound may be as long as it wants.
+  const most = part === 'bg' ? LONGEST : 8, few = part === 'bg' ? LONGEST : 3;
+  return { title: file.name.replace(/\.\w+$/, '').slice(0, 60), data, ...f, start: f.from, stop: f.to - f.from <= most ? f.to : f.from + few, part, when: Object.keys(MOMENTS[part])[0], how: 'stack' };
 }
 export async function openClip(id) {
   const c = await ask((await store('readonly')).get(id)), f = await decode(c.data);
-  return { id, version: c.version, title: c.title, data: c.data, ...f, start: c.start ?? f.from, stop: c.stop ?? Math.min(f.to, f.from + 8), when: c.when, how: c.how || 'stack' };
+  return { id, version: c.version, title: c.title, data: c.data, ...f, start: c.start ?? f.from, stop: c.stop ?? Math.min(f.to, f.from + 8), part: c.part || partOf(c.when), when: c.when, how: c.how || 'stack' };
 }
-export async function saveClip({ id, version = 0, title, data, mono, start, stop, when, how }) {
-  const row = { title, data, start, stop, when, how, version: version + 1, pcm: cut(mono, start, stop) }; if (id) row.id = id;
+export async function saveClip({ id, version = 0, title, data, mono, start, stop, part, when, how }) {
+  const row = { title, data, start, stop, part, when, how, version: version + 1, pcm: cut(mono, start, stop) }; if (id) row.id = id;
   const key = await ask((await store('readwrite')).put(row)); ready.delete(key); return key;
 }
 export async function dropClip(id) { ready.delete(id); await ask((await store('readwrite')).delete(id)); }

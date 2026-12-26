@@ -1,6 +1,6 @@
 import { W, H, FPS } from './sim.js';
 import { makeSim, makeScene } from './video.js';
-import { Director } from './packs.js';
+import { Director, clipId, PART_IDS } from './packs.js';
 import { loadClips } from './clips.js';
 import { renderSoundtrack, RATE } from './sound.js';
 import { writeMp4 } from './mp4.js';
@@ -36,8 +36,8 @@ const pause = () => new Promise((r) => { const m = new MessageChannel(); m.port1
 export async function renderVideo(recipe, { onProgress = () => {}, signal } = {}) {
   const config = await pickVideoConfig();
   const sim = makeSim(recipe), canvas = makeCanvas(W, H), scene = makeScene(recipe, canvas, 1);
-  const clips = recipe.sound === 'mine' ? await loadClips() : [], director = new Director(recipe, clips);
-  const video = [], audio = [], events = [];
+  const clips = PART_IDS.some((p) => recipe.mix[p].on && clipId(recipe.mix[p].kind)) ? await loadClips() : [], director = new Director(recipe, clips);
+  const video = [], audio = [], events = director.bed().map((e) => ({ ...e, t: 0 }));
   let videoConfig, colorSpace, audioConfig, failure = null;
 
   const venc = new VideoEncoder({

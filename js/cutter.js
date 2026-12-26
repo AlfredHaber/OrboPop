@@ -1,6 +1,6 @@
 import { RATE } from './sound.js';
 import { LONGEST, SHORTEST } from './clips.js';
-import { MOMENTS, WAYS } from './packs.js';
+import { MOMENTS, WAYS, once } from './packs.js';
 import { clamp } from './util.js';
 
 // The screen where you choose which part of a sound is used.
@@ -13,7 +13,8 @@ let c = null, view = 0, span = 1, bars = [], held = null, touched = false, sourc
 export function openCutter(clip, audio) {
   c = clip; getAudio = audio; touched = !!clip.id; span = c.seconds < LONGEST * 1.5 ? c.seconds : LONGEST; view = clamp(c.start - 1, 0, c.seconds - span);
   $('cutTitle').textContent = c.title; $('cutFar').hidden = span === c.seconds; $('cutAt').max = c.seconds - span; $('cutAt').value = view;
-  $('cutWhen').value = c.when; measure(); draw(); way();
+  const when = Object.entries(MOMENTS[c.part]); if (!(c.when in MOMENTS[c.part])) c.when = when[0][0];
+  $('cutWhen').replaceChildren(...when.map(([id, text]) => new Option(text, id))); $('cutWhen').parentElement.hidden = when.length < 2; $('cutWhen').value = c.when; measure(); draw(); way();
 }
 export function closeCutter() { silence(); c = null; }
 export const cutResult = () => ({ ...c });
@@ -45,7 +46,7 @@ function way() {
     b.onclick = () => { silence(); c.how = id; if (id === 'flow' && !touched) { c.stop = Math.min(c.to, c.start + LONGEST); fit(); } draw(); way(); $('cutWays').children[Object.keys(WAYS).indexOf(id)].focus(); };
     $('cutWays').append(b);
   }
-  const once = c.when === 'full' || c.when === 'boom'; $('cutWays').hidden = once; $('cutWay').textContent = once ? 'It plays once.' : WAYS[c.how][1];
+  const single = once(c.when); $('cutWays').hidden = single; $('cutWay').textContent = c.when === 'loop' ? 'It starts again and again, until the video ends.' : c.when === 'work' ? 'Every time, it starts again.' : single ? 'It plays once.' : WAYS[c.how][1];
 }
 // Keeps both ends of the choice on screen.
 function fit() { const v = clamp(view, Math.max(0, c.stop - span), Math.min(c.start, c.seconds - span)); if (v !== view) { view = v; $('cutAt').value = v; measure(); } }
@@ -77,6 +78,5 @@ for (const b of document.querySelectorAll('[data-nudge]')) b.onclick = () => { c
 $('cutAt').oninput = () => { silence(); const d = +$('cutAt').value - view, long = c.stop - c.start; view += d; c.start = clamp(c.start + d, view, view + span - long); c.stop = c.start + long; measure(); draw(); };
 $('cutAt').onchange = () => taste('start');
 $('cutPlay').onclick = () => { if (source) { silence(); draw(); } else hear(); };
-for (const [id, text] of Object.entries(MOMENTS)) $('cutWhen').add(new Option(text, id));
 $('cutWhen').onchange = () => { c.when = $('cutWhen').value; way(); };
 addEventListener('resize', draw);

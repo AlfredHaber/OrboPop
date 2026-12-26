@@ -1,29 +1,13 @@
 import { TAU, clamp, makeRng } from './util.js';
+import { RATE, make, osc, low, high, dec, bump } from './synth.js';
+import { noise } from './noises.js';
 import { opening } from './packs.js';
 
 // Every sound is generated here from maths, so there is nothing to license.
 // Preview and saved file go through the same mixer, so they sound the same.
 
-export const RATE = 48000;
+export { RATE };
 export const LEVEL = 0.95;
-
-function make(seconds, fn) {
-  const n = Math.floor(seconds * RATE), out = new Float32Array(n), rng = makeRng(n);
-  const st = { p: 0, q: 0, a: 0, b: 0, noise: () => rng.f() * 2 - 1 };
-  for (let i = 0; i < n; i++) {
-    const t = i / RATE;
-    out[i] = fn(t, st) * Math.min(1, i / 48) * Math.min(1, (n - i) / 480);
-  }
-  let peak = 0.0001; for (const v of out) peak = Math.max(peak, Math.abs(v));
-  for (let i = 0; i < n; i++) out[i] *= 0.9 / peak;
-  return out;
-}
-// Oscillator with a moving pitch, and one-pole filters for noise.
-const osc = (s, f, k = 'p') => { s[k] += f / RATE; return Math.sin(s[k] * TAU); };
-const low = (s, v, f, k = 'a') => (s[k] += (v - s[k]) * (1 - Math.exp((-TAU * f) / RATE)));
-const high = (s, v, f, k = 'b') => v - low(s, v, f, k);
-const dec = (t, r) => Math.exp(-t * r);
-const bump = (t, at, w) => Math.exp(-(((t - at) / w) ** 2));
 
 // Instruments. All play middle C (or the C above) and are tuned by the packs.
 const C4 = 261.63;
@@ -96,7 +80,7 @@ function even(d) { let e = 0; for (const v of d) e += v * v; const k = Math.min(
 export const SOUND_NAMES = [...Object.keys(RECIPES), ...Object.keys(INSTRUMENTS)];
 // Building a sound takes a moment, so it happens once, and only when it is needed.
 async function getSound(name) {
-  if (!bank.has(name)) { const build = RECIPES[name] || INSTRUMENTS[name] || (name.startsWith('tune-') && (() => tune(name.slice(5)))); if (!build) return null; const d = await build(); if (!RECIPES[name]) even(d); bank.set(name, d); await nap(); }
+  if (!bank.has(name)) { const build = RECIPES[name] || INSTRUMENTS[name] || (name.startsWith('tune-') && (() => tune(name.slice(5)))) || (() => noise(name)); const d = await build(); if (!d) return null; if (!RECIPES[name]) even(d); bank.set(name, d); await nap(); }
   return bank.get(name);
 }
 
@@ -123,14 +107,19 @@ export async function makeMixer(ctx, names = [], clips = []) {
   return {
     master, load,
     // delay: starts later. offset, length: only a piece of the sound. cut: ends the one before.
+    // loop: goes on until another event says end (how many seconds it takes to fade), or until stop.
     play(e, when) {
+      if (e.end) { const old = latest[e.name]; if (old) { old.g.gain.setValueAtTime(old.loud, when); old.g.gain.linearRampToValueAtTime(0, when + e.end); old.src.stop(when + e.end); delete latest[e.name]; } return; }
       const buf = buffers[e.name]; if (!buf) return;
       const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = e.rate;
       const g = ctx.createGain(), loud = e.gain * (e.name === 'boom' ? 0.95 : e.name === 'tick' ? 0.85 : 1.1); g.gain.value = loud;
       const p = ctx.createStereoPanner(); p.pan.value = clamp(e.pan, -1, 1);
       src.connect(g); g.connect(p); p.connect(input);
       let at = when + (e.delay || 0);
-      if (e.length) {
+      if (e.loop) {
+        src.loop = true; g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(loud, at + 0.08); src.start(at, (e.offset || 0) % buf.duration); latest[e.name] = { g, src, loud };
+        if (e.stop) { g.gain.setValueAtTime(loud, at + e.stop - 0.5); g.gain.linearRampToValueAtTime(0, at + e.stop); src.stop(at + e.stop); }
+      } else if (e.length) {
         // Pieces of a song follow each other without a gap, melting into the next one.
         const end = latest[e.name]; if (end && Math.abs(at - end) < 0.1) at = end; latest[e.name] = at + e.length;
         g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(loud, at + SOFT); g.gain.setValueAtTime(loud, at + e.length); g.gain.linearRampToValueAtTime(0, at + e.length + SOFT);
