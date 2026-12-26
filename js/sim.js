@@ -10,10 +10,11 @@ const DT = 1 / FPS, SUBSTEPS = 2;
 
 const SPEED = 620;       // balls fly straight at this speed, like billiards
 const SLOWEST = 200;     // with a chosen bounce below 100%, balls never get slower than this
-const LAST_CATCH = 20.8; // seconds; keeps every video under 30
-const LAST_CATCH_CREATURE = 19.2, LATEST = 20.2; // creatures need more time for their show; the second one is for slow fills
-const SETTLE = 0.9;    // time for the last gaps to close once it is full
-const TENSION = 2.0;   // shaking and cracking before the explosion
+const LAST_CATCH = 21.8; // seconds; past this the balls it has grow until it is full, so every video stays under 30
+const LAST_CATCH_CREATURE = 20.2, LATEST = 20.9; // creatures need more time for their show; the second one is for slow fills
+const SETTLE = 0.5;    // time for the last gaps to close, while the machine keeps working
+export const LAST_BITE = 1.0; // the last crush, against a completely full arena. It ends in the explosion.
+const BURST = 0.6;     // with a creature: the machine blows up, then he comes
 const REBUILD = 1.15;  // time to redraw the empty scene, so the video loops
 const ENDING_TIME = { blast: 2.1, flood: 2.7, blackhole: 2.35, chain: 3.0 };
 
@@ -41,7 +42,7 @@ export class Sim {
     this.frame = 0; this.t = 0; this.done = false;
     this.phase = 'play';
 
-    const cap = 3000, f = () => new Float32Array(cap);
+    const cap = 4600, f = () => new Float32Array(cap);
     this.cap = cap;
     this.x = f(); this.y = f(); this.vx = f(); this.vy = f();
     this.size = f(); this.age = f(); this.ang = f(); this.rad = f();
@@ -80,14 +81,14 @@ export class Sim {
     for (let gy = -560; gy <= 560; gy += 10) for (let gx = -560; gx <= 560; gx += 10) {
       if (this.shape.inside(gx, gy) && !cols.some((c) => segDist(c, CX + gx, CY + gy) < c.r)) free++;
     }
-    this.free = free * 100;
+    this.free = free * 100; let all = 0; for (let gy = -560; gy <= 560; gy += 10) for (let gx = -560; gx <= 560; gx += 10) if (this.shape.inside(gx, gy)) all++; this.area = all * 100;
     this.max = Math.round((this.free * 0.98) / (Math.PI * this.recipe.ballSize ** 2 * 0.97));
   }
 
   reset() {
     this.newMachine();
     this.batches = []; this.cols = [];
-    this.n = 1; this.fill = 0; this.crushes = 0;
+    this.n = 1; this.fill = 0; this.crushes = 0; this.brim = 0; this.last = null; this.fuse = false; this.boost = [CX, CY];
     [this.x[0], this.y[0]] = this.machine.start;
     this.vx[0] = this.vy[0] = 0; this.z[0] = 0; this.vz[0] = 0;
     this.size[0] = 1; this.age[0] = 9; this.ang[0] = 0; this.dead[0] = 0;
@@ -97,13 +98,15 @@ export class Sim {
 
   get total() { let n = this.n; for (const b of this.batches) n += b.items.length; return n; }
   radiusFor(n) {
-    if (this.phase === 'full') return Math.sqrt((this.free * (1.0 + 0.05 * this.tension)) / (this.n * Math.PI * 0.97));
+    // Full to the brim: they swell into every gap that is left. Once the machine is gone, into its place too.
+    if (this.phase === 'burst') return Math.sqrt(this.area / (n * Math.PI * 0.97));
+    if (this.brim) return Math.min(this.most, Math.sqrt((this.space * (1.0 + 0.05 * this.tension)) / (Math.max(1, this.n) * Math.PI * 0.97)));
     return Math.min(this.recipe.ballSize + (24 - this.recipe.ballSize) * Math.pow(n, -0.42), Math.sqrt((this.free * 0.97) / (n * Math.PI * 0.97)));
   }
   // Rough 0..1 position in the video, for the progress bar.
   get progress() {
-    if (this.phase === 'play') return 0.7 * Math.min(1, Math.log(this.total) / Math.log(this.max));
-    if (this.phase === 'full') return 0.7 + (0.12 * (this.t - this.tFull)) / (SETTLE + TENSION);
+    if (this.phase === 'play') return this.brim ? 0.7 + 0.1 * Math.min(1, (this.t - this.brim) / 2.4) : 0.7 * Math.min(1, Math.log(this.total) / Math.log(this.max));
+    if (this.phase === 'burst') return 0.81;
     return Math.min(1, 0.82 + (0.18 * this.tau) / (this.tEnd + (this.creature ? 0 : REBUILD)));
   }
 
@@ -202,7 +205,7 @@ export class Sim {
     this.shake *= Math.exp(-7 * DT); this.flash *= Math.exp(-7 * DT); this.pulse *= Math.exp(-4.5 * DT);
     let dt = DT;
     if (this.phase === 'play') this.playFrame();
-    else if (this.phase === 'full') this.fullFrame();
+    else if (this.phase === 'burst') this.burstFrame();
     else dt = this.afterFrame();
     this.updateEffects(dt);
     for (let i = 0; i < this.n; i++) { this.age[i] += dt; this.ang[i] += (this.vx[i] * dt) / Math.max(8, this.r); }
@@ -215,18 +218,22 @@ export class Sim {
     const target = Math.pow(this.max, Math.pow(Math.min(1.1, this.t / this.fillTime), 0.8));
     this.rate = clamp(1 + 0.45 * Math.log(target / total), 0.6, this.t > this.fillTime ? 3 : 2.2) * (1 + 0.25 * this.fill);
     // Never longer than 30 seconds: past this point the balls it has grow to fit.
-    this.halt = total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? LATEST : this.lastCatch);
+    if (!this.brim && (total >= this.max || this.t > (this.invite !== undefined && this.fill < 0.7 ? LATEST : this.lastCatch))) { this.brim = this.t; this.space = this.free; this.most = Math.max(this.recipe.ballSize * 1.7, 1.25 * Math.sqrt(this.free / (total * Math.PI * 0.97))); this.sound('brim'); }
+    if (this.brim) this.strain();
     // With few balls there is no pull at all, only bounces. A crowd gets a gentle
     // current, so the machine keeps finding balls and the video stays short.
     this.lag = clamp(Math.log(target / total) - 0.25, 0, this.invite === undefined ? 1.4 : 2.4);
     this.help = Math.max(this.lag * ramp(total, 6, 26), 0.9 * ramp(this.fill, 0.12, 0.4));
     if (this.frame === 8) this.kickOff();
     this.machine.update(this, DT * this.rate);
+    // The last ones are out, twice as many as went in: that is one push too much.
+    if (this.fuse || (this.brim && this.t - this.brim > 4)) { this.boom(); return; }
     this.moveColliders();
-    this.steer();
-    this.r += (this.radiusFor(total) - this.r) * 0.15;
+    if (this.brim) this.squeeze(); else this.steer();
+    this.r += (this.radiusFor(total) - this.r) * (this.brim ? 0.22 : 0.15);
     for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
-    if (this.halt && !this.batches.length && this.machine.parked) { this.phase = 'full'; this.tFull = this.t; this.sound('jam', 0.8); if (this.invite) this.guest = new CREATURES[this.recipe.ending](this); }
+    // The creature works out his show long before he is needed, a little on every frame.
+    if (this.invite) { if (!this.guest && (this.fill > 0.4 || this.brim)) this.guest = new CREATURES[this.recipe.ending](this); this.guest?.think(3); }
   }
 
   // The first ball rests for a moment, then shoots off.
@@ -257,28 +264,64 @@ export class Sim {
     }
   }
 
-  // Full: the balls spread into every last gap, then the ring gives way.
-  fullFrame() {
-    const e = this.t - this.tFull, u = ramp(e, SETTLE, SETTLE + TENSION);
-    this.fill = 1; this.tension = u;
-    this.machine.jam(this, u);
-    this.moveColliders();
-    if (u > 0 && !this.marks.has('riser')) { this.marks.add('riser'); this.sound('riser', 0.95); }
-    if (u > 0) {
-      this.shake = Math.max(this.shake, 2 + 25 * u * u);
-      const b = Math.floor(Math.pow(u, 1.6) * 10);
-      if (!this.marks.has('h' + b)) { this.marks.add('h' + b); this.sound('heart', 0.6 + 0.4 * u, 1 + 0.25 * u); this.pulse = 0.8; }
-      for (const c of [0.2, 0.45, 0.68, 0.84, 0.94]) if (u > c && !this.marks.has('c' + c)) {
-        this.marks.add('c' + c); this.sound('crack', 0.6 + 0.4 * u, 1.25 - 0.3 * u, this.rng.range(-0.5, 0.5)); this.shake += 10;
-        const a = this.rng.range(0, TAU), q = this.shape.rim(a); this.burst(CX + Math.cos(a) * q, CY + Math.sin(a) * q, 14, 520, { color: -1 });
-      }
-    }
-    const j = u > 0 ? 45 + 170 * u : 150;
-    for (let i = 0; i < this.n; i++) { this.vx[i] += (this.rng.f() - 0.5) * j; this.vy[i] += (this.rng.f() - 0.5) * j; }
-    this.r += (this.radiusFor(this.n) - this.r) * 0.1;
+  // Completely full, and the machine does not stop. It takes one more bite, the
+  // hardest one, and the moment those balls double everything blows up.
+  get ready() { return this.brim && this.t - this.brim > SETTLE && !this.last; }
+  // Called by the machine when it starts that bite. True if this one is it.
+  bite(x = CX, y = CY) {
+    const { last } = this;
+    if (last?.t === this.t) { last.at.push([x, y]); this.boost = [0, 1].map((k) => last.at.reduce((s, p) => s + p[k], 0) / last.at.length); return true; } // several claws at once
+    if (!this.ready) return false;
+    this.last = { t: this.t, at: [[x, y]] }; this.boost = [x, y]; this.sound('riser', 0.95, 2 / LAST_BITE); this.sound('jam', 0.7); return true;
+  }
+  get strength() { return this.last ? clamp((this.t - this.last.t) / LAST_BITE) : 0; }
+  strain() {
+    const e = this.t - this.brim, u = this.strength;
+    this.fill = Math.max(this.fill, ramp(e, 0, SETTLE)); this.tension = this.last ? 0.3 + 0.7 * u : 0.3 * ramp(e, 0, 1); this.machine.strain(this, this.tension);
+    this.once('heart' + Math.floor(e / 0.3), 0, () => { this.sound('heart', 0.5 + 0.4 * u, 1 + 0.4 * u); this.pulse = Math.max(this.pulse, 0.7); });
+    if (!this.last) return;
+    this.shake = Math.max(this.shake, 2 + 8 * u * u);
+    for (const c of [0.3, 0.55, 0.75, 0.9]) if (u > c) this.once('crack' + c, 0, () => {
+      this.sound('crack', 0.5 + 0.4 * u, 1.25 - 0.3 * u, this.rng.range(-0.5, 0.5));
+      const a = this.rng.range(0, TAU), q = this.shape.rim(a); this.burst(CX + Math.cos(a) * q, CY + Math.sin(a) * q, 14, 520, { color: -1 });
+    });
+  }
+
+  // Before a creature comes: the machine is blown to pieces, the balls slam
+  // against the wall and rush into the place where it was.
+  burstFrame() {
+    this.tau += DT; this.tension *= 0.86; this.fill = 1;
+    if (this.tau > 0.14) this.squeeze(); // and the hole closes again
+    this.r += (this.radiusFor(this.n) - this.r) * 0.14;
     for (let s = 0; s < SUBSTEPS; s++) this.physics(DT / SUBSTEPS, 'ring');
-    this.guest?.think(6);
-    if (u >= 1) this.boom();
+    this.guest.think(6);
+    if (this.tau >= BURST) { this.phase = 'after'; this.tau = 0; this.tension = 0; this.marks.clear(); this.creature = this.guest; this.tEnd = this.creature.len; this.creature.begin(); }
+  }
+
+  // A full arena is under pressure: every gap the machine leaves behind is
+  // filled at once, because the balls are pushed to where there is room.
+  squeeze() {
+    const g = 28, w = 40, o = -g * w / 2, { n, x, y, vx, vy, rng, cols } = this, room = this.roomy ||= new Float32Array(w * w), load = this.load ||= new Float32Array(w * w), soft = this.soft ||= new Float32Array(w * w);
+    const held = (px, py) => this.batches.some((b) => {
+      const c = Math.cos(b.axis), s = Math.sin(b.axis), dx = px - b.cx, dy = py - b.cy, u = (dx * c + dy * s) / b.sx, v = (-dx * s + dy * c) / b.sy; return this.machine.holds(b, b.cx + u * c - v * s, b.cy + u * s + v * c);
+    });
+    let space = 0;
+    for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
+      const px = o + (i + 0.5) * g, py = o + (j + 0.5) * g, X = CX + px, Y = CY + py;
+      const open = this.shape.inside(px, py) && !cols.some((c) => X > c.x0 && X < c.x1 && Y > c.y0 && Y < c.y1 && segDist(c, X, Y) < c.r) && !held(X, Y);
+      room[j * w + i] = open ? 1 : 0; load[j * w + i] = 0; if (open) space += g * g;
+    }
+    this.space = Math.max(space, this.area * 0.12);
+    const cell = (v, c) => clamp(Math.floor((v - c - o) / g), 1, w - 2), one = (this.r * this.r * Math.PI) / (g * g);
+    for (let i = 0; i < n; i++) load[cell(y[i], CY) * w + cell(x[i], CX)] += one;
+    // Walls and closed machines count as full, so nothing is pushed against them.
+    for (let k = 0; k < w * w; k++) if (!room[k]) load[k] = Math.max(1, load[k]);
+    for (let j = 1; j < w - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; soft[k] = (4 * load[k] + 2 * (load[k - 1] + load[k + 1] + load[k - w] + load[k + w]) + load[k - w - 1] + load[k - w + 1] + load[k + w - 1] + load[k + w + 1]) / 16; }
+    const shiver = 40 + 110 * this.strength;
+    for (let i = 0; i < n; i++) {
+      const k = cell(y[i], CY) * w + cell(x[i], CX), at = (q) => (room[q] ? soft[q] : Math.max(1, soft[k])), gx = at(k - 1) - at(k + 1), gy = at(k - w) - at(k + w);
+      vx[i] += (clamp(gx * 1500, -1300, 1300) - vx[i]) * 0.3 + (rng.f() - 0.5) * shiver; vy[i] += (clamp(gy * 1500, -1300, 1300) - vy[i]) * 0.3 + (rng.f() - 0.5) * shiver;
+    }
   }
 
   moveColliders() {
@@ -297,11 +340,11 @@ export class Sim {
 
   physics(dt, bounds) {
     const { n, x, y, vx, vy, rad, size, age, next, dead } = this;
-    const chosen = bounds === 'ring' && this.phase === 'play' && this.recipe.bounce !== null;
+    const chosen = bounds === 'ring' && this.phase === 'play' && !this.brim && this.recipe.bounce !== null;
     this.lucky = chosen && this.help > 0;
     const drag = chosen ? 1 : Math.exp(-(bounds === 'screen' ? 1.4 : 2.5 * ramp(this.fill, 0.15, 0.9)) * dt);
     this.spring = chosen ? 1 : lerp(1, 0.4, ramp(this.fill, 0.08, 0.5)); // 1 = perfect bounce
-    const fall = bounds === 'ring' && this.phase === 'play' ? (this.machine.gravity || 0) * dt : 0;
+    const fall = bounds === 'ring' && this.phase === 'play' ? (this.machine.gravity || 0) * dt * (this.brim ? lerp(1, 0.1, ramp(this.t - this.brim, 0, SETTLE)) : 1) : 0;
     if (fall) this.spring = n < 4 ? 0.6 : lerp(0.84, 0.3, ramp(this.fill, 0.02, 0.3)); // the first ball settles, so the gears reach it soon
     let rmax = 1;
     for (let i = 0; i < n; i++) {
@@ -437,30 +480,42 @@ export class Sim {
   // ---- the payoff ------------------------------------------------------------------------------
 
   boom() {
-    if (this.guest) { this.phase = 'after'; this.tau = 0; this.marks.clear(); this.creature = this.guest; this.tEnd = this.creature.len; this.creature.begin(); return; }
-    this.phase = 'after'; this.tau = 0; this.speed = 1; this.tEnd = ENDING_TIME[this.recipe.ending]; this.tension = 0;
-    this.marks.clear();
+    // Whatever is still inside the machine comes out as well, doubled like all the others.
+    for (const b of this.batches) for (const it of b.items) for (const s of [-1, 1]) this.add(it.x + s * this.r * 0.5, it.y, 0, 0, it.c);
+    this.batches = []; this.cols = []; this.speed = 1; this.tau = 0; this.marks.clear();
+    this.events = this.events.filter((e) => e.name !== 'pop' && e.name !== 'chime'); // room for the big one
+    if (this.guest) {
+      this.phase = 'burst'; this.shatter(); this.sound('boom', 1.15); this.sound('firework', 0.8, 0.7); this.flash = 0.42; this.shake = 60; const [bx, by] = this.boost;
+      this.shock(bx, by, { size: 900, life: 0.6, width: 44, color: -1 }); this.shock(bx, by, { size: 620, life: 0.8, width: 26, color: this.tint }); this.burst(bx, by, 120, 1700, { size: 11, life: 0.8, color: -1, drag: 1.8 });
+      for (let i = 0; i < this.n; i++) { const dx = this.x[i] - bx, dy = this.y[i] - by, d = Math.hypot(dx, dy) || 1, v = this.rng.range(500, 1500) * (1 - 0.5 * clamp(d / 700)); this.vx[i] = (dx / d) * v; this.vy[i] = (dy / d) * v; }
+      return;
+    }
+    this.phase = 'after'; this.tEnd = ENDING_TIME[this.recipe.ending]; this.tension = 0;
     if (this.recipe.ending !== 'chain') this.breakRing(1);
     this[this.recipe.ending + 'Start'](this.rng);
   }
 
-  once(name, at, fn) { if (this.tau >= at && !this.marks.has(name)) { this.marks.add(name); fn(); } }
+  once(name, at, fn) { if ((this.tau || 0) >= at && !this.marks.has(name)) { this.marks.add(name); fn(); } }
 
   breakRing(power) {
-    const { rng } = this;
-    this.ring = 0; this.show = 0; this.flash = power; this.shake = 70 * power; this.sound('boom', 1);
-    this.shock(CX, CY, { size: 1500, life: 0.9, width: 60, color: -1 });
-    this.shock(CX, CY, { size: 1000, life: 1.1, width: 34, color: this.tint });
+    const { rng } = this, [bx, by] = this.recipe.ending === 'chain' ? [CX, CY] : this.boost;
+    if (this.show > 0) this.shatter();
+    this.ring = 0; this.flash = 0.5 * power; this.shake = 70 * power; this.sound('boom', 1);
+    this.shock(bx, by, { size: 1500, life: 0.9, width: 60, color: -1 });
+    this.shock(bx, by, { size: 1000, life: 1.1, width: 34, color: this.tint });
     for (let k = 0; k < 34; k++) {
       const a = (k / 34) * TAU, v = rng.range(500, 1700), half = (TAU / 34) * rng.range(0.3, 0.47), at = (q) => [Math.cos(q) * this.shape.rim(q), Math.sin(q) * this.shape.rim(q)], [mx, my] = at(a);
       this.shards.push({ x: CX + mx, y: CY + my, pts: [at(a - half), [mx, my], at(a + half)].map(([px, py]) => [px - mx, py - my]), vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: 0, vr: rng.range(-9, 9), age: 0, g: 700 });
     }
-    // The machine itself comes apart.
+    this.burst(bx, by, 170, 2100, { size: 12, life: 1.0, color: -1, drag: 1.6 });
+  }
+  // The machine itself comes apart.
+  shatter() {
+    const { rng } = this; this.show = 0;
     for (const p of this.machine.parts()) {
       const m = p.pts[Math.floor(p.pts.length / 2)], a = Math.atan2(m[1] - CY, m[0] - CX) + rng.range(-0.6, 0.6), v = rng.range(500, 1300);
       this.debris.push({ part: { ...p, pts: p.pts.map(([x, y]) => [x - m[0], y - m[1]]) }, x: m[0], y: m[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200, rot: 0, vr: rng.range(-7, 7), age: 0, g: 900 });
     }
-    this.burst(CX, CY, 170, 2100, { size: 12, life: 1.0, color: -1, drag: 1.6 });
   }
 
   afterFrame() {
@@ -491,8 +546,9 @@ export class Sim {
   // 1. Everything blasts out, a third of it straight at the viewer.
   blastStart(rng) { for (let i = 0; i < this.n; i++) this.launch(i, rng, 0.36); }
   launch(i, rng, near) {
-    const dx = this.x[i] - CX, dy = this.y[i] - CY, a = Math.atan2(dy, dx) + rng.range(-0.18, 0.18);
-    const v = 500 + 5.2 * Math.hypot(dx, dy) * rng.range(0.6, 1.2);
+    // The balls that just doubled are the ones that blow it up: they shoot out of the machine.
+    const fresh = this.age[i] === 0, [ox, oy] = fresh ? this.boost : [CX, CY], dx = this.x[i] - ox, dy = this.y[i] - oy, a = Math.atan2(dy, dx) + rng.range(-0.18, 0.18);
+    const v = fresh ? rng.range(900, 2600) : 500 + 5.2 * Math.hypot(dx, dy) * rng.range(0.6, 1.2);
     this.vx[i] = Math.cos(a) * v; this.vy[i] = Math.sin(a) * v;
     this.vz[i] = rng.f() < near ? rng.range(0.5, 1.9) : 0;
   }
@@ -566,8 +622,10 @@ export class Sim {
 
   // 4. Colour by colour, each group detonates, faster and faster, then the ring goes.
   chainStart() {
-    const groups = new Map();
+    // It starts with the machine, and with the balls that just came out of it.
+    const groups = new Map(), fresh = []; this.shatter(); this.sound('boom', 0.85, 1.2); this.flash = 0.45; this.shake = 34; this.shock(...this.boost, { size: 620, life: 0.5, width: 30, color: -1 });
     for (let i = 0; i < this.n; i++) {
+      if (this.age[i] === 0 && fresh.length < this.n * 0.3) { fresh.push(i); continue; }
       const wedge = Math.floor((Math.atan2(this.y[i] - CY, this.x[i] - CX) / TAU + 0.5) * 3) % 3;
       const key = this.color[i] * 4 + wedge;
       if (!groups.has(key)) groups.set(key, []);
@@ -575,10 +633,10 @@ export class Sim {
     }
     let list = [...groups.values()].sort((a, b) => a.length - b.length);
     // The biggest groups wait: together they are the final explosion.
-    let final = []; while (final.length < this.n * 0.55) final = final.concat(list.pop());
+    let final = []; while (final.length < this.n * 0.5 && list.length) final = final.concat(list.pop());
     while (list.length > 10) { const a = list.shift(); list[0] = a.concat(list[0]); list.sort((p, q) => p.length - q.length); }
-    list.push(final);
-    let t = 0.05;
+    list.push(final); if (fresh.length) list.unshift(fresh);
+    let t = 0;
     this.chainList = list.map((ids, k) => { const at = t; t += lerp(0.21, 0.075, k / list.length); return { ids, at }; });
     this.tEnd = t + 1.55;
   }

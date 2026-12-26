@@ -44,14 +44,14 @@ class Creature {
     // The next round, already moving: the last ball must arrive there with exactly this position and direction.
     this.next = new Sim(S.recipe, true); this.trace(); this.planner = this.plan();
   }
-  // Works out the whole show. Made in small pieces while the arena shakes, so a phone never has to stop and think.
+  // Works out the whole show. Made in small pieces while the arena fills, so a phone never has to stop and think.
   think(ms) {
     const until = performance.now() + ms;
     while (this.planner) { const r = this.planner.next(); if (r.done) { Object.assign(this, r.value); this.planner = null; } else if (performance.now() > until) return; }
   }
-  // The arena is full: here he comes.
+  // The machine just blew up: here he comes.
   begin() {
-    this.think(1e9); const S = this.S; this.alive = this.count = S.n - 1; S.batches = [];
+    this.think(1e9); this.hide = 1; const S = this.S; this.alive = this.count = S.n - 1; S.batches = [];
     for (let i = 0; i < S.n; i++) { S.vx[i] = S.vy[i] = S.z[i] = 0; S.age[i] = 9; }
     this.pick(); this.ready();
     // The last ball does not start by itself: another ball knocks it away.
@@ -67,8 +67,6 @@ class Creature {
     if (t >= this.free) { this.knocked = true; const x = (S.x[i] + this.hx) / 2, y = (S.y[i] + this.hy) / 2; S.sound('bounce', 0.6, 1.35, (x - CX) / 600); S.shock(x, y, { size: 90, width: 9, life: 0.26, color: -1 }); S.burst(x, y, 9, 420, { color: S.color[i], size: 5 }); }
   }
   waits(i) { return i === this.cue && !this.knocked; }
-  // The last ball must not lie where a part of the machine is.
-  blocked(p) { let m = 0; for (const c of this.poses ||= this.S.machine.colliders()) m = Math.max(m, c.r + this.S.recipe.ballSize + 5 - segDist(c, p.x, p.y)); return m / 12; }
 
   // The real path of the last ball, worked out backwards from the start of the
   // next round: straight lines, one speed, and it only ever turns on a wall.
@@ -144,7 +142,7 @@ class Gulp extends Creature {
     this.free = 2.3;
     // Two bites, each one timed so the ball leaves his mouth just before it shuts.
     let best = 1e9, plan;
-    for (let L = 5.0; L < 6.2; L += DT) { yield; this.len = L; const rest = this.blocked(this.ball(0)) + (L - 5) * 0.6; if (rest > best) continue;
+    for (let L = 5.0; L < 6.2; L += DT) { yield; this.len = L; const rest = (L - 5) * 0.6; if (rest > best) continue;
       for (let A = 3.0; A < 3.8; A += 0.03) { const a = this.aim(A); if (rest + a.cost < best) for (let B = A + 0.62; B < A + 1.25 && B < L - 1.32; B += 0.03) {
         const b = this.aim(B), c = rest + a.cost + b.cost + Math.max(0, 260 - Math.hypot(a.x - b.x, a.y - b.y)) / 120; if (c < best) { best = c; plan = { len: L, T1: A, T2: B, a, b }; }
       } } }
@@ -251,7 +249,7 @@ class Kraken extends Creature {
     this.free = 2.5;
     // Eight strikes, each one lands where the ball was a moment ago.
     let best = 1e9, plan;
-    for (let L = 5.3; L < 6.2; L += DT) { yield; this.len = L; const rest = this.blocked(this.ball(0)) + (L - 5.3) * 0.6; if (rest > best) continue;
+    for (let L = 5.3; L < 6.2; L += DT) { yield; this.len = L; const rest = (L - 5.3) * 0.6; if (rest > best) continue;
       for (let A = 2.86; A < 3.3 && A < L - 2.44; A += 0.04) {
         const times = Array.from({ length: 8 }, (_, k) => A + k * 0.115), end = times[7]; let bad = 0, middle = 1e9; for (const T of times) { if (this.hitNear(T, 0.05)) bad += 0.6; }
         // The knot is tied in the middle, so the ball should be somewhere else by then.
@@ -356,7 +354,7 @@ class Snake extends Creature {
     // so there is always a way of eating that ends right in front of it.
     let best = 1e9, plan; const kind = this.S.shape.kind, turns = { square: 4, hex: 6, circle: 8 }[kind], flips = [], list = [];
     for (let k = 0; k < turns; k++) { const a = (k / turns) * TAU, c = Math.cos(a), s = Math.sin(a); for (const m of [-1, 1]) flips.push((u, v) => [CX + c * u - s * v * m, CY + s * u + c * v * m]); }
-    for (let L = 4.95; L < 6.3; L += DT * 3) { this.len = L; const p0 = this.ball(0), near = this.blocked(p0) + (L - 4.9) * 0.9;
+    for (let L = 4.95; L < 6.3; L += DT * 3) { this.len = L; const p0 = this.ball(0), near = (L - 4.9) * 0.9;
       for (const f of flips) for (const count of [6, 5]) { yield; const rows = this.rows(f, p0, count); for (const most of [28, 24]) list.push({ L, rows, most, base: near + rows.cost + (28 - most) * 0.12 }); } }
     // The most promising rows first, until nothing left can be much better.
     list.sort((a, b) => a.base - b.base);

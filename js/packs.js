@@ -55,7 +55,7 @@ export const WAYS = {
   restart: ['Restart', 'Every pop cuts it and starts it again.'],
   flow: ['Keep going', 'Every pop plays a bit more of the song.'],
 };
-const AT = { bounce: ['bounce', 'hit'], tick: ['bounce', 'hit'], bead: ['bounce', 'hit', 'split'], burst: ['split', 'hit'], riser: ['full'], boom: ['boom'] };
+const AT = { bounce: ['bounce', 'hit'], tick: ['bounce', 'hit'], bead: ['bounce', 'hit', 'split'], burst: ['split', 'hit'], brim: ['full'], boom: ['boom'] };
 // Kept quiet so that only the chosen sound is heard.
 const SMALL = new Set(['servo', 'tick', 'drop', 'bounce', 'clank', 'crunch', 'chime', 'pop', 'burst', 'stretch', 'bead', 'thud', 'sparkle', 'draw', 'jam']);
 const PENTA = [0, 2, 4, 7, 9];
@@ -108,7 +108,7 @@ export class Director {
       if (!this.wait('road', t, 0.7)) this.chord++;
       const c = m.road[this.chord % m.road.length]; c.forEach((n, i) => sing(n + (i || m.up ? 0 : -12), 0.85 - 0.08 * i, i * 0.045, (i - 1.5) * 0.2));
       sing(c[1 + (this.chord % 3)] + 12, 0.6, 0.19, e.pan * 0.4);
-    } else if (e.name === 'riser') out.push({ name: 'swell', gain: 0.9, rate: 2 ** (m.key / 12), pan: 0 });
+    } else if (e.name === 'riser') out.push({ name: 'swell', gain: 0.9, rate: e.rate * 2 ** (m.key / 12), pan: 0 });
     else if (e.name === 'boom') { out.push(e); [-12, 0, 4, 7, 12, 16, 19, 24].forEach((n, i) => sing(n, 0.9, 0.05 + i * 0.05, (i - 3.5) * 0.15)); }
     else if (e.name === 'clank' || e.name === 'thud') { if (!this.wait('low', t, 0.12)) out.push({ ...e, name: 'thud', gain: e.gain * 0.35 }); }
     else if (!SMALL.has(e.name) && e.name !== 'crack') out.push(e);
@@ -116,7 +116,7 @@ export class Director {
 
   // Own sounds. The small noises go quiet, so everyone hears the sound itself.
   own(e, t, out) {
-    const fit = this.clips.filter((c) => AT[e.name]?.includes(c.when));
+    const fit = this.clips.filter((c) => AT[e.name]?.includes(c.when)); if (e.name === 'riser' && this.clips.some((c) => c.when === 'full')) return;
     if (!fit.length) { if (!this.alone || !SMALL.has(e.name)) out.push(e); return; }
     const c = fit[this.turn % fit.length]; if (this.start(c, e, t, out)) this.turn++;
     // The first pops play alone. Later more and more balls of the handful join
@@ -125,7 +125,7 @@ export class Director {
   }
   start(c, e, t, out) {
     const small = e.name === 'bead' || e.name === 'tick' || e.name === 'bounce';
-    if (e.name === 'riser' || e.name === 'boom') { out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0 }); if (e.name === 'boom') out.push({ ...e, gain: e.gain * 0.6 }); return true; }
+    if (e.name === 'brim' || e.name === 'boom') { out.push({ name: c.name, gain: 0.95, rate: 1, pan: 0 }); if (e.name === 'boom') out.push({ ...e, gain: e.gain * 0.6 }); return true; }
     if (c.how === 'flow') {
       const head = (this.heads[c.name] ||= { at: 0, until: 0 }), from = Math.max(t, head.until), to = t + (small ? 0.5 : 0.95); let left = to - from, delay = from - t;
       if (left < 0.05) return true;

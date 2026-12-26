@@ -2,8 +2,8 @@
 
 Two new satisfying ball videos every day, made on your phone or laptop.
 Balls bounce off the walls like billiards. A machine catches them, crushes them,
-and lets twice as many out. When the arena is completely full it shakes, cracks,
-and explodes.
+and lets twice as many out. The machine never stops: when the arena is completely
+full it crushes one more time, and the moment those balls double, everything explodes.
 
 - 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
 - 10 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears), plus the bead dance: a thousand beads that all land together
