@@ -193,6 +193,8 @@ function hush() {
 }
 
 async function toggleSound() {
+  // Otherwise an iPhone with its silent switch on plays nothing.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older iPhones */ }
   soundOn = !soundOn;
   $('sound').setAttribute('aria-pressed', String(soundOn));
   if (soundOn && !audioCtx) {
@@ -240,6 +242,7 @@ async function save() {
     // iPhones save to Photos from the share menu; everywhere else it just downloads.
     if (isApple && canShare) $('readyText').textContent = 'Tap “Save or share”, then choose Save Video or TikTok.';
     else { download(); $('readyText').textContent = 'It is in your downloads.'; }
+    $('readyText').textContent += ` ${Math.round(file.size / 1e6)} MB${PART_IDS.some((p) => r.mix[p].on) ? ', with sound' : ', all its sounds are off'}.`;
     $('readyTitle').textContent = isApple && canShare ? 'Your video is ready' : 'Video saved';
     $('again').textContent = isApple && canShare ? 'Download as a file' : 'Download again';
     $('copy').textContent = 'Copy caption';

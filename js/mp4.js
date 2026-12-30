@@ -26,7 +26,7 @@ function runs(values) {
 
 function descriptor(tag, ...parts) { const body = concat(parts); return concat([[tag, 0x80, 0x80, 0x80, body.length], body]); }
 
-export function writeMp4({ width, height, fps, video, videoConfig, colorSpace, audio, audioConfig, sampleRate }) {
+export function writeMp4({ width, height, fps, video, videoConfig, colorSpace, audio, audioConfig, sampleRate, channels = 2 }) {
   const MOVIE = 1000;
   const tracks = [];
 
@@ -47,7 +47,7 @@ export function writeMp4({ width, height, fps, video, videoConfig, colorSpace, a
   if (audio?.length) {
     const bitrate = 192000;
     const esds = full('esds', 0, 0, descriptor(3, u16(2), [0], descriptor(4, [0x40, 0x15, 0, 0, 0], u32(bitrate), u32(bitrate), descriptor(5, audioConfig)), descriptor(6, [2])));
-    const mp4a = box('mp4a', zeros(6), u16(1), zeros(8), u16(2), u16(16), zeros(4), u32(sampleRate * 65536), esds);
+    const mp4a = box('mp4a', zeros(6), u16(1), zeros(8), u16(channels), u16(16), zeros(4), u32(sampleRate * 65536), esds);
     tracks.push({
       id: 2, samples: audio, scale: sampleRate, dur: audio.length * 1024, handler: 'soun', name: 'Sound', width: 0, height: 0,
       head: full('smhd', 0, 0, zeros(4)), entry: mp4a, stts: [[audio.length, 1024]], extra: [],
