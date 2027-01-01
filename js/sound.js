@@ -20,6 +20,16 @@ const INSTRUMENTS = {
   musicbox: () => chimes(1.7, C4 * 2, [[1, 1, 3.4], [2, 0.16, 5], [3, 0.1, 8], [5.4, 0.16, 17], [8.9, 0.06, 34]], { tap: 0.25 }),
   // A soft bubble that lands on a clear note.
   popnote: () => make(0.42, (t, s) => (osc(s, C4 * (1 - 0.35 * dec(t, 130))) * dec(t, 13) + 0.22 * osc(s, C4 * 2.01, 'q') * dec(t, 30)) * Math.min(1, t / 0.003) + 0.16 * low(s, s.noise(), 3000) * dec(t, 190)),
+  // The triple press. A pop is four of these notes, each a little higher.
+  risenote: () => make(0.34, (t, s) => osc(s, 523.25) * dec(t, 18.5) * Math.min(1, t / 0.003)),
+  // A ball touches steel: shorter than a blink.
+  click: () => make(0.04, (t, s) => osc(s, 2093) * dec(t, 225) * Math.min(1, t / 0.0012) + 0.3 * s.noise() * dec(t, 700)),
+  'motor-up': () => make(1.0, (t, s) => { osc(s, 66 + 94 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, t / 0.95)))); const a = s.p * TAU; return (Math.sin(a) + 0.36 * Math.sin(2 * a) + 0.15 * Math.sin(3 * a)) * Math.min(1, t / 0.22) * Math.min(1, (1.0 - t) / 0.16); }),
+  'motor-down': () => make(0.72, (t, s) => { osc(s, 158 - 92 * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, t / 0.68)))); const a = s.p * TAU; return (Math.sin(a) + 0.36 * Math.sin(2 * a) + 0.15 * Math.sin(3 * a)) * Math.min(1, t / 0.1) * Math.min(1, (0.72 - t) / 0.14); }),
+  slam: () => make(0.5, (t, s) => osc(s, 95 * dec(t, 1.5)) * dec(t, 11.5) * Math.min(1, t / 0.002) + 0.2 * Math.sin(TAU * 307 * t) * dec(t, 20) + 0.15 * Math.sin(TAU * 756 * t) * dec(t, 20) + 0.13 * Math.sin(TAU * 1899 * t) * dec(t, 32) + 0.1 * s.noise() * dec(t, 260)),
+  stairs: () => make(2.0, (t, s) => { const u = t / 0.109, k = Math.floor(u); return osc(s, 404 + 48 * k) * (0.45 + 0.55 * t / 2) * Math.min(1, (u - k) * 20) * dec((u - k) * 0.109, 6) * Math.min(1, (2 - t) / 0.03); }),
+  rip: () => make(0.42, (t, s) => s.noise() * dec(t, 15) * Math.min(1, t / 0.001) + 0.5 * osc(s, 138) * dec(t, 8)),
+  blast: () => make(2.0, (t, s) => Math.tanh(1.5 * (osc(s, 16 * dec(t, 1.2) + 35) * dec(t, 2) * 0.9 + s.noise() * dec(t, 3.6) * 0.5 + low(s, s.noise(), 3000 * dec(t, 3) + 200) * dec(t, 2.4) * 0.7))),
   kalimba: () => chimes(1.2, C4, [[1, 1, 4.6], [2, 0.2, 7], [3, 0.08, 10], [5.42, 0.16, 26], [8.9, 0.05, 45]], { soft: 0.0015, tap: 0.6 }),
   marimba: () => chimes(1.0, C4, [[1, 1, 6.2], [3.98, 0.3, 17], [9.2, 0.1, 40]], { soft: 0.002, tap: 0.4 }),
   harp: () => make(2.0, (t) => { let v = 0; for (let k = 1; k < 13; k++) v += pluck(k) * Math.sin(TAU * C4 * k * (1 + 0.00012 * k * k) * t) * dec(t, 1.7 + 0.75 * k); return v * Math.min(1, t / 0.002); }),

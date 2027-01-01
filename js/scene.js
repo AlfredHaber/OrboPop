@@ -54,13 +54,17 @@ export class Scene {
 
   // One glossy ball per colour, plus a white-hot one and dark ones for depth.
   atlas(r) {
-    const rows = [...this.colors, '#ffffff'], s = Math.ceil(r * 2 + 4), c = makeCanvas(s * 2, s * rows.length), x = c.getContext('2d');
+    const candy = !!this.recipe.giant, rows = [...this.colors, '#ffffff'], s = Math.ceil(r * 2 + 4), c = makeCanvas(s * 2, s * rows.length), x = c.getContext('2d');
     rows.forEach((col, row) => {
       x.save(); x.translate(s / 2, row * s + s / 2); x.scale(r, r);
       const g = x.createRadialGradient(-0.3, -0.36, 0.08, 0, 0, 1.02);
       g.addColorStop(0, light(col, 0.42)); g.addColorStop(0.38, col); g.addColorStop(0.78, dark(col, 0.2)); g.addColorStop(1, dark(col, 0.52));
       x.beginPath(); x.arc(0, 0, 1, 0, TAU); x.fillStyle = row === rows.length - 1 ? '#fff' : g; x.fill();
-      if (row < rows.length - 1) {
+      if (candy && row < rows.length - 1) {
+        // Smooth and glossy: a soft lamp at the top left, shade at the bottom right.
+        const q = x.createRadialGradient(-0.32, -0.38, 0.02, -0.12, -0.14, 1.16); q.addColorStop(0, light(col, 0.4)); q.addColorStop(0.26, col); q.addColorStop(0.55, dark(col, 0.07)); q.addColorStop(0.85, dark(col, 0.34)); q.addColorStop(1, dark(col, 0.52)); x.fillStyle = q; x.fill();
+        const w = x.createRadialGradient(-0.35, -0.42, 0, -0.35, -0.42, 0.34); w.addColorStop(0, 'rgba(255,255,255,1)'); w.addColorStop(0.35, 'rgba(255,255,255,.82)'); w.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = w; x.fill();
+      } else if (row < rows.length - 1) {
         // Light bouncing back from below, then the window-shaped shine on top.
         x.save(); x.clip(); x.beginPath(); x.arc(0, 0, 0.86, 0.5, 2.1); x.lineWidth = 0.16; x.lineCap = 'round'; x.strokeStyle = light(col, 0.5, 0.42); x.stroke(); x.restore();
         x.beginPath(); x.ellipse(-0.34, -0.44, 0.3, 0.19, -0.7, 0, TAU); x.fillStyle = 'rgba(255,255,255,.92)'; x.fill();
@@ -96,6 +100,7 @@ export class Scene {
     if (S.creature) S.creature.drawHero(this, true);
     if (S.show > 0) this.machine(S);
     if (S.ring > 0) this.ring(S);
+    if (S.show > 0) this.clamps(S);
     this.debris(S); this.shards(S); this.pops(S); this.shocks(S); this.particles(S);
     this.closeBalls(S);
     if (S.creature) S.creature.draw(this);
@@ -107,8 +112,8 @@ export class Scene {
 
   // Coloured light behind the circle: takes the colour of the newest split.
   halo(S) {
-    const { c } = this, tint = this.col(S.tint), col = S.tension > 0 ? mix(tint, '#ff2a10', Math.min(1, S.tension * 1.5)) : tint;
-    const a = (0.1 + 0.16 * S.fill + 0.3 * S.pulse + 0.4 * S.tension) * S.ring; if (a <= 0) return;
+    const { c } = this, tint = S.calmer ? '#0f8f86' : this.col(S.tint), col = S.tension > 0 ? mix(tint, '#ff2a10', Math.min(1, S.tension * 1.5)) : tint;
+    const a = (0.1 + 0.16 * S.fill * (S.calmer ? 0.3 : 1) + (S.calmer ? 0.06 : 0.3) * S.pulse + 0.4 * S.tension) * S.ring; if (a <= 0) return;
     const g = c.createRadialGradient(CX, CY, R * 0.9, CX, CY, R * 1.75);
     g.addColorStop(0, col); g.addColorStop(0.3, fadeAny(col, 0.25)); g.addColorStop(1, fadeAny(col, 0));
     c.globalCompositeOperation = 'lighter'; c.globalAlpha = Math.min(0.7, a); c.fillStyle = g; c.fillRect(0, 0, W, H);
@@ -135,10 +140,10 @@ export class Scene {
   }
 
   balls(S) {
-    const streaks = S.recipe.bounce === null || S.phase !== 'play' || S.fill < 0.12; // a fast crowd would only smear
+    const soft = !!S.recipe.giant, streaks = S.recipe.bounce === null || S.phase !== 'play' || S.fill < 0.12; // a fast crowd would only smear
     const { c } = this, { x, y, vx, vy, color, dead, size, age, z, n } = S, loose = S.phase === 'after' && S.tau < S.tEnd;
     c.save();
-    if (!loose) { this.trace(1, 1); c.clip(); }
+    if (!loose && S.phase !== 'leak') { this.trace(1, 1); c.clip(); }
     // Fast balls leave streaks of their own colour.
     c.lineCap = 'round';
     for (let k = 0; streaks && k < this.colors.length; k++) {
@@ -147,18 +152,18 @@ export class Scene {
         if (dead[i] || color[i] !== k || z[i] > 0 || vx[i] * vx[i] + vy[i] * vy[i] < 250000) continue;
         c.moveTo(x[i], y[i]); c.lineTo(x[i] - vx[i] * 0.045, y[i] - vy[i] * 0.045); any = true;
       }
-      if (any) { c.lineWidth = S.r * 1.5; c.strokeStyle = fade(this.colors[k], 0.32); c.stroke(); }
+      if (any) { c.lineWidth = S.r * 1.5; c.strokeStyle = fade(this.colors[k], 0.32); if (!soft) c.stroke(); }
     }
-    const show = S.ballShow, born = (i) => Math.min(1, 0.5 + age[i] / 0.16);
+    const show = S.ballShow, born = (i) => S.young(i);
     // A darker ball behind each one closes the slits, so a full circle has no holes.
     const deep = S.creature ? ramp(S.fill, 0.01, 0.08) : !loose ? ramp(S.fill, 0.2, 0.55) : this.recipe.ending === 'flood' ? ramp(S.tau, 0.25, 0.7) : 0;
     if (deep > 0) for (let i = 0; i < n; i++) if (!dead[i]) this.stamp(x[i], y[i], S.r * size[i] * born(i) * (1 + 0.24 * deep), color[i], 1);
     for (let i = 0; i < n; i++) {
       if (dead[i] || z[i] > 0) continue;
       const r = S.r * size[i] * born(i) * show; if (r < 0.5) continue;
-      if (n <= 14) this.ballGlow(x[i], y[i], r, color[i]);
+      if (n <= 14 && !soft) this.ballGlow(x[i], y[i], r, color[i]);
       this.stamp(x[i], y[i], r, color[i]);
-      if (age[i] < 0.24) { c.globalAlpha = (1 - age[i] / 0.24) ** 1.5; this.stamp(x[i], y[i], r, this.colors.length); c.globalAlpha = 1; }
+      if (age[i] < 0.24 && !soft) { c.globalAlpha = (1 - age[i] / 0.24) ** 1.5; this.stamp(x[i], y[i], r, this.colors.length); c.globalAlpha = 1; }
     }
     c.restore();
   }
@@ -182,7 +187,7 @@ export class Scene {
 
   // Caught balls get squeezed together and heat up until they are white.
   batch(S, b) {
-    const { c } = this, h = b.heat, k = S.r * (1 - 0.18 * h) * Math.sqrt(Math.max(0.5, Math.min(b.sx, b.sy))), ca = Math.cos(b.axis), sa = Math.sin(b.axis);
+    const { c } = this, h = S.recipe.giant ? 0 : b.heat, k = S.r * (1 - 0.18 * h) * Math.sqrt(Math.max(0.5, Math.min(b.sx, b.sy))), ca = Math.cos(b.axis), sa = Math.sin(b.axis);
     for (const it of b.items) {
       const dx = it.x - b.cx, dy = it.y - b.cy, p = (dx * ca + dy * sa) * b.sx, q = (dy * ca - dx * sa) * b.sy, x = b.cx + p * ca - q * sa, y = b.cy + p * sa + q * ca;
       this.stamp(x, y, k * it.s, it.c);
@@ -203,6 +208,7 @@ export class Scene {
     const grow = S.creature ? S.creature.grow : S.show; if (grow !== 1) { c.translate(CX, CY); c.scale(grow, grow); c.translate(-CX, -CY); }
     if (S.tension) c.translate(Math.sin(S.t * 97) * 4 * S.tension, Math.cos(S.t * 113) * 4 * S.tension);
     for (const p of parts) if (p.kind === 'rod') this.bar(p, 0);
+    for (const p of parts) if (p.kind === 'press') this.press(p);
     const arms = parts.filter((p) => p.kind === 'arm');
     for (const p of arms) this.shadow(p);
     for (const p of arms) this.bar(p, heat);
@@ -286,6 +292,43 @@ export class Scene {
     }
     for (const [x, y] of p.bolts || []) this.bolt(x, y, 9);
     c.restore();
+  }
+
+  // A hydraulic press: a shiny rod, folded rubber behind it, and a steel plate with warning stripes.
+  press(p, cast = true) {
+    const { c, style: s } = this, [x, y] = p.pts[1], { h, tall, long } = p, t = p.w / 2, deep = mix(s.body, '#000000', 0.62), ink = '#15161a';
+    c.save(); c.translate(x, y); c.rotate(p.a); c.lineJoin = 'round';
+    const fold = (d = 0) => { c.beginPath(); c.moveTo(t - 4 + d, -h + 6); c.lineTo(t + tall + d, -60); c.lineTo(t + tall + d, 60); c.lineTo(t - 4 + d, h - 6); c.closePath(); };
+    if (cast) { c.save(); c.rotate(-p.a); c.translate(7, 12); c.rotate(p.a); c.fillStyle = 'rgba(0,0,0,.4)'; c.fillRect(-t, -h, 2 * t, 2 * h); c.restore(); }
+    // The folds open like an accordion.
+    fold(); const g = c.createLinearGradient(0, -h, 0, h); g.addColorStop(0, '#22242b'); g.addColorStop(0.5, '#33363f'); g.addColorStop(1, '#1b1c22'); c.fillStyle = g; c.fill();
+    c.save(); fold(); c.clip(); const folds = 15, step = (tall + 4) / folds;
+    for (let i = 0; i < folds; i++) { c.fillStyle = 'rgba(0,0,0,.42)'; c.fillRect(t - 4 + i * step, -h, step * 0.45, 2 * h); c.fillStyle = 'rgba(190,200,220,.1)'; c.fillRect(t - 4 + (i + 0.62) * step, -h, Math.max(1, step * 0.16), 2 * h); }
+    c.restore(); fold(); c.lineWidth = 2; c.strokeStyle = '#0c0d10'; c.stroke();
+    // Polished rod.
+    const rod = c.createLinearGradient(0, -38, 0, 38), steel = [[0, mix(s.body, '#000000', 0.35)], [0.16, s.lit], [0.36, mix(s.shine, s.lit, 0.3)], [0.5, light(s.lit, 0.12)], [0.78, s.body], [1, deep]]; for (const [at, col] of steel) rod.addColorStop(at, col);
+    c.fillStyle = rod; c.fillRect(t - 2, -38, long - t + 2, 76); c.lineWidth = 2; c.strokeStyle = ink; c.beginPath(); c.moveTo(t, -38); c.lineTo(long, -38); c.moveTo(t, 38); c.lineTo(long, 38); c.stroke();
+    // The plate: steel at the back, yellow and black at the front.
+    const body = c.createLinearGradient(-t, 0, t, 0); body.addColorStop(0, mix(s.lit, s.body, 0.3)); body.addColorStop(0.5, s.lit); body.addColorStop(1, mix(s.lit, '#000000', 0.25));
+    c.beginPath(); c.roundRect(-t, -h, 2 * t, 2 * h, 6); c.fillStyle = body; c.fill();
+    c.save(); c.beginPath(); c.roundRect(-t, -h, 24, 2 * h, [6, 0, 0, 6]); c.clip(); c.fillStyle = s.glow && this.recipe.style === 'neon' ? s.glow : '#f5b21e'; c.fillRect(-t, -h, 24, 2 * h); c.fillStyle = ink;
+    for (let v = -h - 30; v < h + 30; v += 31) { c.beginPath(); c.moveTo(-t, v); c.lineTo(-t, v + 16); c.lineTo(-t + 24, v + 34); c.lineTo(-t + 24, v + 18); c.closePath(); c.fill(); }
+    c.fillStyle = 'rgba(255,255,255,.16)'; c.fillRect(-t, -h, 4, 2 * h); c.restore();
+    if (s.grain) { c.globalAlpha *= s.grain * 0.5; c.fillStyle = this.grain; c.fillRect(-t + 24, -h, 2 * t - 24, 2 * h); c.globalAlpha /= s.grain * 0.5; }
+    c.beginPath(); c.moveTo(-t + 24, -h); c.lineTo(-t + 24, h); c.lineWidth = 2; c.strokeStyle = ink; c.stroke(); c.beginPath(); c.roundRect(-t, -h, 2 * t, 2 * h, 6); c.lineWidth = 2.5; c.stroke();
+    for (let i = 0; i < 6; i++) this.bolt(-t + 42, -h + 21 + (i * (2 * h - 42)) / 5, 6.5);
+    if (!cast) this.clamp(p.hold); c.restore();
+  }
+  // What holds a rod to the ring.
+  clamp(at) {
+    const { c, style: s } = this, box = (x, y, w, q, r, a, b) => { c.beginPath(); c.roundRect(x, y, w, q, r); const g = c.createLinearGradient(0, y, 0, y + q); g.addColorStop(0, a); g.addColorStop(0.45, b); g.addColorStop(1, a); c.fillStyle = g; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#101115'; c.stroke(); }, dim = mix(s.body, '#000000', 0.5);
+    box(at - 1, -43, 62, 86, 5, '#2c2f37', '#5a5f6b'); c.fillStyle = 'rgba(0,0,0,.4)'; for (let i = 0; i < 6; i++) c.fillRect(at + 20 + i * 6.5, -41, 2.6, 82);
+    c.fillStyle = s.shine; c.globalAlpha *= 0.75; c.fillRect(at + 14, -19, 42, 4); c.globalAlpha /= 0.75;
+    box(at - 16, -62, 27, 124, 5, dim, s.body); for (const v of [-50, 50]) this.bolt(at - 2.5, v, 6);
+  }
+  clamps(S) {
+    const { c } = this, grow = S.creature ? S.creature.grow : S.show;
+    for (const p of S.machine.parts()) if (p.kind === 'press') { c.save(); c.globalAlpha = Math.min(1, S.show); if (grow !== 1) { c.translate(CX, CY); c.scale(grow, grow); c.translate(-CX, -CY); } c.translate(...p.pts[1]); c.rotate(p.a); this.clamp(p.hold); c.restore(); }
   }
 
   // A curved blade: thick at the hinge, sharp at the tip, with a ridge along the middle.
@@ -374,12 +417,18 @@ export class Scene {
 
   debris(S) {
     const { c } = this; if (S.chunks) this.chunks(S);
-    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (this[{ plate: 'plate', blade: 'blade', weight: 'weight' }[d.part.kind]]) this[d.part.kind](d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
+    for (const d of S.debris) { c.save(); c.globalAlpha = 1 - ramp(d.age, 1.3, 2.2); c.translate(d.x, d.y); c.rotate(d.rot); if (d.part.kind === 'press') this.press(d.part, false); else if (this[{ plate: 'plate', blade: 'blade', weight: 'weight' }[d.part.kind]]) this[d.part.kind](d.part, Math.max(0, 1 - d.age * 1.1)); else this.bar(d.part, Math.max(0, 1 - d.age * 1.1)); c.restore(); }
   }
 
   // ---- ring, light and explosions ------------------------------------------------------
 
   ring(S) {
+    if (S.holes?.length) {
+      // Cracked open: the ends of the steel are white hot.
+      const { c } = this, q = (a, d) => c.lineTo(CX + Math.cos(a) * d, CY + Math.sin(a) * d); c.save(); c.beginPath(); c.rect(-200, -200, W + 400, H + 400);
+      for (const h of S.holes) { const far = this.shape.rim(h.a), b = 0.02, [near, mid, top] = this.recipe.rim === 'line' ? [far - 30, far, far + 30] : [far - 8, far + 16, far + (this.recipe.rim === 'gear' ? 66 : 42)]; c.moveTo(CX + Math.cos(h.a - h.half) * near, CY + Math.sin(h.a - h.half) * near); q(h.a - h.half - b, mid); q(h.a - h.half + b, top); q(h.a + h.half - b, top); q(h.a + h.half + b, mid); q(h.a + h.half, near); c.closePath(); }
+      c.clip('evenodd'); this.wall(S); c.restore(); return;
+    }
     const g = S.gate; if (!g || g.half < 1) { this.wall(S); return; }
     // An open door in the bottom wall, with a bright post on each side.
     const { c } = this; c.save(); c.beginPath(); c.rect(-200, -200, W + 400, H + 400); c.rect(CX - g.half, g.y - 160, 2 * g.half, 320); c.clip('evenodd'); this.wall(S); c.restore();
@@ -418,7 +467,26 @@ export class Scene {
     const hot = Math.min(1, S.tension * 1.5); if (hot > 0) put(glow('#ff3216'), hot); if (hot < 1) put(glow(this.col(S.tint)), (deep ? 0.05 + 0.4 * S.pulse : 0.25 + 0.6 * S.pulse) * (1 - hot));
     c.restore();
   }
+  // A thick steel ring. It can glow until it is red hot.
+  pipe(S) {
+    const { c, style: s } = this, half = this.reach = R + 90;
+    const layer = (draw) => { const cv = makeCanvas(2 * half * this.scale, 2 * half * this.scale), x = cv.getContext('2d'); x.scale(this.scale, this.scale); x.translate(half, half); draw(x); return cv; };
+    const hoop = (x, r, w, col) => { x.beginPath(); x.arc(0, 0, r, 0, TAU); x.lineWidth = w; x.strokeStyle = col; x.stroke(); };
+    if (!this.rack) {
+      this.rack = layer((x) => {
+        if (s.glow) hoop(x, R + 17, 52, fade(s.glow, 0.22));
+        hoop(x, R + 21, 42, 'rgba(0,0,0,.4)'); hoop(x, R + 17, 35, s.edge); hoop(x, R + 17, 30, mix(s.lit, '#000000', 0.08)); hoop(x, R + 9, 10, mix(s.lit, '#000000', 0.26)); hoop(x, R + 19, 11, light(s.lit, 0.3)); hoop(x, R + 29, 6, mix(s.lit, '#000000', 0.28));
+        if (s.grain) { x.globalAlpha = s.grain * 0.35; hoop(x, R + 17, 30, this.grain); }
+      });
+      this.hot = layer((x) => { for (const [w, a] of [[96, 0.06], [74, 0.1], [56, 0.18]]) hoop(x, R + 17, w, `rgba(255,70,20,${a})`); hoop(x, R + 17, 33, '#ff5a26'); hoop(x, R + 18, 15, '#ff9a5c'); hoop(x, R + 18, 6, '#ffd9b0'); });
+    }
+    c.save(); c.translate(CX + this.wave * 0.7 * Math.sin(S.t * 61), CY + this.wave * 0.7 * Math.cos(S.t * 47));
+    if (S.ring < 1) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R + 90, -Math.PI / 2 - Math.PI * S.ring, -Math.PI / 2 + Math.PI * S.ring); c.closePath(); c.clip(); }
+    c.drawImage(this.rack, -half, -half, 2 * half, 2 * half); const t = clamp(S.tension * 1.15 - 0.08); if (t > 0) { c.globalAlpha = t * (0.93 + 0.07 * Math.sin(S.t * 31)); c.drawImage(this.hot, -half, -half, 2 * half, 2 * half); }
+    c.restore();
+  }
   wall(S) {
+    if (this.recipe.rim === 'steel' && !S.machine.teeth) { this.pipe(S); return; }
     const { c } = this, t = S.tension, tint = this.col(S.tint), teeth = S.machine.teeth || (this.recipe.rim === 'gear' ? RIM : 0), smash = this.recipe.ending === 'smash'; if (teeth) this.toothed(S, teeth);
     const col = t > 0 ? mix('#ffffff', '#ff3216', Math.min(1, t * 1.5)) : mix('#ffffff', tint, Math.min(0.85, S.pulse));
     const beat = this.still ? 0 : S.pulse, arc = (w, style) => { this.trace(S.ring, 3, this.wave); c.lineWidth = w; c.strokeStyle = style; c.stroke(); };

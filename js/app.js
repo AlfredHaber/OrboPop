@@ -279,7 +279,7 @@ async function hearPart(part) {
   const show = {
     bg: [0.1, 2.2].flatMap((t) => [[t, 'm-up'], [t + 0.35, 'm-hit'], [t + 0.36, 'm-press'], [t + 0.55, 'm-step'], [t + 0.72, 'm-step'], [t + 0.86, 'm-step'], [t + 1.05, 'm-down']]),
     pop: [[0, 'burst', 1], [0.55, 'burst', 4], [1.15, 'burst', 20], [1.9, 'burst', 120]],
-    wall: r.mix.wall.kind === 'glass' && w === 'bounce' ? [0, 0.3, 0.5, 0.58, 0.8, 0.86, 0.93, ...Array.from({ length: 50 }, (_, i) => 1.1 + i / 40)].map((t) => [t, 'touch']) : [[0, w], [0.24, w], [0.42, w], [0.72, w], [0.9, w], [1.04, w]], boom: [[0, 'brim'], [0.2, 'riser', 2], [1.2, 'boom'], [1.2, 'firework']],
+    wall: ['glass', 'clicks'].includes(r.mix.wall.kind) && w === 'bounce' ? [0, 0.3, 0.5, 0.58, 0.8, 0.86, 0.93, ...Array.from({ length: 50 }, (_, i) => 1.1 + i / 40)].map((t) => [t, 'touch']) : [[0, w], [0.24, w], [0.42, w], [0.72, w], [0.9, w], [1.04, w]], boom: [[0, 'brim'], [0.2, 'riser', 2], ...(r.mix.boom.kind === 'heat' ? [[0.2, 'crack'], [0.7, 'crack']] : []), [1.2, 'boom'], [1.2, 'firework']],
   }[part];
   for (const [t, name, k = 1] of show) for (const e of d.play([{ name, gain: name[0] === 'm' ? 1 : name === 'riser' ? 0.95 : 0.8, rate: name === 'riser' ? 2 : 1 + (name === w ? 0.12 * Math.sin(t * 9) : 0), pan: 0, k }], t)) mixer.play(e, at + t);
 }
@@ -321,7 +321,7 @@ async function freshClips() {
   try { clips = await loadClips(); } catch { clips = []; }
   // A sound that was removed cannot be played any more.
   for (const p of picks) for (const part of PART_IDS) { const id = clipId(p.mix?.[part]?.kind); if (id && !clips.some((c) => c.id === id)) delete p.mix[part].kind; }
-  keepPicks(); if (busy) return; recipe = recipeOf(slot); recipe.kick = sim.recipe.kick; director = new Director(recipe, clips); drawOptions(); drawPicked(); if (playing) backdrop();
+  keepPicks(); if (busy) return; recipe = recipeOf(slot); for (const k of ['kick', 'moves', 'until']) recipe[k] = sim.recipe[k]; director = new Director(recipe, clips); drawOptions(); drawPicked(); if (playing) backdrop();
 }
 async function openSounds() { panel('sounds'); setPlaying(false); drawSounds(); await freshClips(); drawSounds(); }
 // Opens the screen where the start and the stop are chosen.

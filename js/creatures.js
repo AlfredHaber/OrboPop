@@ -103,6 +103,7 @@ class Creature {
     for (const h of this.hits) if (h.s >= a && h.s < b) { [x, y] = this.spot(h.s); S.shock(h.x, h.y, { size: 46, width: 8, life: clamp(this.len - this.t - DT, 0.02, 0.26), color: S.recipe.firstColor }); S.sound('bounce', 0.42, 0.9 + this.rng.f() * 0.3, h.nx * 0.7); }
     const v = this.t > this.free ? this.V * clamp((this.t - this.free) / 0.22) : 0; S.vx[i] = S.vy[i] = 0; this.tail = [p.dx * v * 0.045, p.dy * v * 0.045]; this.hx = x; this.hy = y; S.x[i] = x; S.y[i] = y;
     S.size[i] = lerp(this.r0, BALL, smooth(ramp(this.t, this.free - 0.4, this.free + 0.05))) / S.r;
+    if (S.first) S.size[i] = lerp(S.size[i] * S.r, S.first, smooth(ramp(this.t, this.len - 0.5, this.len))) / S.r; // a video with one big ball begins with a big ball
   }
   eat(i, quiet) {
     const S = this.S; if (S.dead[i]) return; S.dead[i] = 1; this.alive--; if (quiet) return;
@@ -132,7 +133,7 @@ class Creature {
     const S = this.S, { c } = sc, r = S.r * S.size[this.hero], k = S.recipe.firstColor, a = ramp(this.t, this.free - 0.5, this.free); if (a <= 0) return;
     // A soft shadow: it flies in front of the creature.
     c.globalAlpha = a; const [tx, ty] = this.tail; oval(c, this.hx + 7, this.hy + 12, r * 1.22, r * 1.18, 0, 'rgba(6,0,16,.6)'); disc(c, this.hx, this.hy, r * 1.16, 'rgba(6,0,16,.75)');
-    c.beginPath(); c.moveTo(this.hx, this.hy); c.lineTo(this.hx - tx, this.hy - ty); c.lineCap = 'round'; c.lineWidth = r * 1.5; c.strokeStyle = fade(S.recipe.colors[k], 0.32); c.stroke(); sc.ballGlow(this.hx, this.hy, r, k); c.globalAlpha = 1; sc.stamp(this.hx, this.hy, r, k);
+    c.beginPath(); c.moveTo(this.hx, this.hy); c.lineTo(this.hx - tx, this.hy - ty); c.lineCap = 'round'; c.lineWidth = r * 1.5; c.strokeStyle = fade(S.recipe.colors[k], 0.32); if (!S.first) { c.stroke(); sc.ballGlow(this.hx, this.hy, r, k); } c.globalAlpha = 1; sc.stamp(this.hx, this.hy, r, k);
   }
 }
 

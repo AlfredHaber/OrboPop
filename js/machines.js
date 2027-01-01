@@ -28,7 +28,7 @@ const lens = (k) => (d) => [1 - k * d, Math.sqrt(1 - (k * d) ** 2)];
 
 class Chamber {
   constructor(o) { Object.assign(this, { state: 'open', u: 0, q: 0, wait: 0, heat: 0, ghost: 0, closeTime: 0.27, crushTime: 0.3, openTime: 0.26 }, o); }
-  close(S) { if (this.state !== 'open' || S.closing) return; this.state = 'close'; this.u = 0; this.final = S.bite(this.cx, this.cy); S.sound('m-up', 1, 0.95 + 0.2 * S.fill, (this.cx - CX) / 600); }
+  close(S) { if (this.state !== 'open' || S.closing) return; this.state = 'close'; this.u = 0; this.final = S.bite(this.cx, this.cy); S.sound('m-up', 1, 0.95 + 0.2 * S.fill, (this.cx - CX) / 600, this.final ? 0.34 * LAST_BITE : this.closeTime / (S.rate || 1)); }
   update(S, dt) {
     // The last bite is slow and heavy: a third of it to close, the rest to crush.
     if (this.final) dt = (this.state === 'close' ? this.closeTime / 0.34 : this.crushTime / 0.66) / (60 * LAST_BITE);
@@ -64,6 +64,7 @@ class Chamber {
     if (S.phase === 'after') return this.wait > 0.12; // the arena is gone, it just goes on
     const lead = (this.closeTime * 0.85) / (S.rate || 1); let k = 0;
     for (let i = 0; i < S.n; i++) if (this.inside(S.x[i] + S.vx[i] * lead, S.y[i] + S.vy[i] * lead)) k++;
+    if (S.teased) return this.wait > 2 || (this.wait > 0.3 && k === 0);
     return k >= Math.max(1, S.n * lerp(first * (1 - 0.6 * (this.slip || 0)), 0.03, clamp(this.wait / patience))) || this.wait > (S.n < 4 ? 1.7 : 1.3);
   }
   // The explosion took the balls away, the steel moves on.
@@ -389,6 +390,7 @@ class Crane extends Machine {
       }
       this.trip += dt / 0.46; const u = smooth(this.trip), [px, py] = this.lead(S, Math.min(this.prey, S.n - 1), (Math.max(0, 1 - this.trip) * 0.46 + 0.17) / (S.rate || 1));
       this.to = [CX + px, CY + py];
+      if (S.teased) { const a = S.recipe.moves[120 + (c.round || 0) % 40] * Math.PI, [u, v] = S.shape.clamp(px + Math.cos(a) * 215, py + Math.sin(a) * 215, this.rho + 14); this.to = [CX + u, CY + v]; } // just next to it
       this.x = lerp(this.fromPos[0], this.to[0], u); this.y = lerp(this.fromPos[1], this.to[1], u);
       this.lift = this.trip < 0.86 ? Math.min(1, this.lift + dt * 9) : 1 - smooth((this.trip - 0.86) / 0.14);
       if (this.trip >= 1) { this.lift = 0; this.to = null; c.cx = this.x; c.cy = this.y; S.sound('m-thud', 0.7, 1.3); c.close(S); }
@@ -570,8 +572,8 @@ class Roller extends Machine {
       // Pinched: touching the gear and the wall at the same time.
       for (let i = S.n - 1; i >= 0 && took < most; i--) {
         if (S.age[i] < 0.3 || S.dead[i] || S.z[i] > 0) continue;
-        if (this.gapTo(g, S.x[i], S.y[i]) > b + 5) continue;
-        const px = S.x[i] - CX, py = S.y[i] - CY, d = Math.hypot(px, py); if (d < R - b * 2.3) continue;
+        const q = S.first ? S.rad[i] : b; if (this.gapTo(g, S.x[i], S.y[i]) > q + 5) continue;
+        const px = S.x[i] - CX, py = S.y[i] - CY, d = Math.hypot(px, py); if (d < R - q * 2.3) continue;
         this.nip.push({ x: S.x[i], y: S.y[i], ux: px / d, uy: py / d, d, k, c: S.color[i], s: S.size[i], a: 0, t: 0 }); S.remove(i); took++;
       }
       if (took) { this.hot = Math.min(1, this.hot + 0.1 * took); S.sound('m-grind', 0.45 + 0.06 * took, 1.5 - 0.4 * S.fill + S.rng.f() * 0.3, (x - CX) / 600); S.shake += 1.5; }
@@ -855,5 +857,58 @@ class Piano extends Machine {
   }
 }
 
-const KINDS = { nails: Nails, spiral: Spiral, zipper: Zipper, wreckers: Wreckers, piano: Piano, star: Star, roller: Roller, oval: Oval, bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
+// ---- Triple press: three hydraulic presses slide in from three sides and close into a triangle ------
+
+class Triple extends Machine {
+  constructor(recipe, S) {
+    super(recipe); this.start = [CX - 150, CY - 165]; this.h = 194; this.half = 29.5; this.out = 356; this.in = 111; this.tall = 185;
+    this.arms = [0, 1, 2].map((k) => { const a = -Math.PI / 2 + (k * TAU) / 3; return [a, Math.cos(a), Math.sin(a)]; });
+    const inside = (x, y) => this.arms.every(([, c, s]) => (x - CX) * c + (y - CY) * s < this.in + 6);
+    this.chambers = [new Chamber({ cx: CX, cy: CY, room: 100, inside, closeTime: 1.1, crushTime: 0.17, openTime: 0.85, press: () => [1, 1], vents: (sim) => (group, extra) => this.hatch(sim, group, extra) })];
+  }
+  // Where the striped faces are, measured from the middle.
+  get face() { return lerp(this.out, this.in, Math.min(1, this.chambers[0].q)); }
+  // How many come out of one: the first balls break into more pieces than the later ones.
+  litter(total) { return total < 2 ? 4 : total < 420 ? 3 : 2; }
+  // The pieces appear right where the ball was, inside the closed triangle.
+  hatch(S, group, extra) {
+    const count = group.length + extra, r = S.kidSize, lim = this.in - Math.min(r, 60);
+    for (let i = 0; i < count; i++) {
+      const it = group[i % group.length], ring = Math.floor(i / group.length), a = ring * (TAU / Math.ceil(count / group.length)) + S.spin + (i % group.length), d = S.r * it.s * 0.52;
+      let x = it.px + Math.cos(a) * d - CX, y = it.py + Math.sin(a) * d - CY;
+      for (let k = 0; k < 2; k++) for (const [, c, s] of this.arms) { const over = x * c + y * s - lim; if (over > 0) { x -= over * c; y -= over * s; } }
+      const v = S.rng.range(160, 420); S.add(CX + x, CY + y, Math.cos(a) * v, Math.sin(a) * v, 0);
+    }
+  }
+  update(S, dt) {
+    const c = this.chambers[0], was = c.state; c.update(S, dt);
+    if (was === 'close' && c.state === 'reopen') c.from = 1.5; // it missed: a short rest, then back
+    if (c.state === 'reopen' && c.q < 1 && !this.back) { this.back = true; S.sound('m-down', 1, 1, 0, 0.5); } else if (c.state !== 'reopen') this.back = false;
+    const lone = S.n + S.batches.length < 2, eager = lone && !S.teased && S.t > 3; // enough teasing: now it waits for its chance
+    if (lone ? c.wait > 0.75 + 0.3 * (S.recipe.moves?.[120 + (c.round || 0) % 40] || 0) && (!eager || c.wait > 1.5 || Math.hypot(S.x[0] + 0.35 * S.vx[0] - CX, S.y[0] + 0.35 * S.vy[0] - CY) < 150) : c.wait > 0.3 && c.ready(S, 0.62, 1)) c.close(S);
+    this.brush(S);
+  }
+  // Nothing gets caught behind a plate: the folds and the rod push the balls aside.
+  brush(S) {
+    const back = this.face + 2 * this.half, far = Math.min(back + this.tall, R + 4), { x, y, vx, vy, rad } = S;
+    for (let i = 0; i < S.n; i++) for (const [, c, s] of this.arms) {
+      const dx = x[i] - CX, dy = y[i] - CY, u = dx * c + dy * s; if (u < back || S.dead[i]) continue;
+      const v = dy * c - dx * s, wide = (u < far ? lerp(this.h - 8, 62, (u - back) / (far - back)) : 42) + rad[i], over = wide - Math.abs(v); if (over <= 0) continue;
+      const side = v < 0 ? -1 : 1, k = Math.min(over, 9) * side, w = (vy[i] * c - vx[i] * s) * side; x[i] -= s * k; y[i] += c * k;
+      if (w < 0) { const e = side * (-w * 1.7); vx[i] -= s * e; vy[i] += c * e; }
+    }
+  }
+  aimAt() { return [CX, CY]; }
+  want(S, x, y, i) {
+    const c = this.chambers[0];
+    if (slips(S, i, c.round, 0.5 * (c.slip || 0))) return go(x, y, CX + (x - CX) * 2, CY + (y - CY) * 2, 260, 1.2);
+    return c.state === 'open' || (c.state === 'close' && c.u < 0.8) ? go(x, y, CX, CY, 640, 3.6 * (1 - 0.5 * S.fill)) : null;
+  }
+  parts() {
+    const X = this.face + this.half, far = R + (this.beyond > 9 ? this.beyond : 78);
+    return this.arms.map(([a, c, s]) => ({ kind: 'press', a, w: 2 * this.half, solid: true, h: this.h, long: far - X, hold: R + 18 - X, tall: Math.min(this.tall, R + 2 - X - this.half), pts: [-1, 0, 1].map((v) => { const d = v * (this.h - this.half); return [CX + c * X - s * d, CY + s * X + c * d]; }) }));
+  }
+}
+
+const KINDS = { triple: Triple, nails: Nails, spiral: Spiral, zipper: Zipper, wreckers: Wreckers, piano: Piano, star: Star, roller: Roller, oval: Oval, bloom: Bloom, relay: Relay, scissors: Scissors, mill: Mill, rams: Rams, crane: Crane, jaws: Jaws, carousel: Carousel };
 export const createMachine = (recipe, S) => new KINDS[recipe.machine](recipe, S);

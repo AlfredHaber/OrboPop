@@ -6,14 +6,16 @@ and lets twice as many out. The machine never stops: when the arena is completel
 full it crushes one more time, and the moment those balls double, everything explodes.
 Sometimes the machine breaks, sometimes it just keeps working while the balls fly.
 
-- 1080 x 1920, 60 frames per second, 20 to 30 seconds, with sound
-- 16 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears, oval gear, fingernails, spiral, zipper, wrecking balls, piano press), plus the bead dance: a thousand beads that all land together
-- 3 arenas (box, hexagon, circle), 5 metal styles, 8 endings (shatter breaks all the steel to pieces, three with a creature: monster, octopus, snake)
-- Choose the machine, how fast it moves (slower makes a longer video), sounds, walls, a thin line or a steel gear ring as border, a steady or shaky one, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
+- 1080 x 1920, 60 frames per second, 20 to 30 seconds (longer with a slow machine or a ball that dodges), with sound
+- 17 machines (press, flower, jaws, gears, claws, scissors, crane, carousel, star press, rolling gears, oval gear, fingernails, spiral, zipper, wrecking balls, piano press, triple press), plus the bead dance: a thousand beads that all land together
+- 3 arenas (box, hexagon, circle), 5 metal styles, 9 endings (shatter breaks all the steel to pieces, red hot makes the border glow and leak before it bursts, three with a creature: monster, octopus, snake)
+- **Dodge**: one button, for every machine. The first ball gets away again and again for 10 to 15 seconds before it is caught
+- **Big to small** balls: one big glossy ball that breaks into smaller and smaller ones, in mixed colours
+- Choose the machine, how fast it moves (slower makes a longer video), sounds, walls, a thin line, a steel ring or a gear ring as border, a steady or shaky one, bounce, ball size, metal, colours, the ending, and if the machine breaks or keeps working. Or leave them on Auto
 - After a shuffle you see what was picked, and tap what you want to keep for the next one
 - Four sounds, each with its own on/off switch, samples, volume and your own files: background, pop, border and explosion
-- The number caught is different every time, and it always comes out doubled
-- Every split gets a new colour
+- The number caught is different every time, and it always comes out doubled (the triple press starts with four out of one)
+- Every split gets a new colour (with big to small balls they are mixed)
 - The end of each video joins its beginning, so it loops
 - Everything runs in the browser: no server, no account, nothing to install
 
@@ -52,10 +54,10 @@ Tap **Sounds**. Every sound has its own card, and tapping a sample plays it.
 
 | Sound | When you hear it | Samples |
 | --- | --- | --- |
-| Background sound | Always, in time with every move of the machine. Real recordings. On Auto each machine has its own | hydraulic press, air press, punch press, gear machine |
-| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | bubbles, water drops, bubble wrap, marbles, wood, keyboard, glass ting, classic, pop melody (every ball plays the next note), 7 instruments, guess the song, song storm |
-| Border sound | Every time a ball touches the border | soft tap, glass ticks (every single touch is heard), and most of the pop sounds |
-| Explosion sound | The ending | big boom, deep bass, fireworks, sparkle |
+| Background sound | Always, in time with every move of the machine. Real recordings. On Auto each machine has its own | hydraulic press, air press, punch press, gear machine, triple press (a motor that winds up and a heavy slam) |
+| Pop sound | Every time balls double. Few balls: each one pops. Many: a whole crowd | rising pops (four quick notes, higher every time), bubbles, water drops, bubble wrap, marbles, wood, keyboard, glass ting, classic, pop melody (every ball plays the next note), 7 instruments, guess the song, song storm |
+| Border sound | Every time a ball touches the border | soft tap, glass ticks (every single touch is heard), tiny clicks (balls touching each other too), and most of the pop sounds |
+| Explosion sound | The ending | big boom, deep bass, fireworks, sparkle, red hot blast |
 
 A shuffle also decides which sounds are on and off. A sound you choose by hand always stays.
 
@@ -87,7 +89,7 @@ Edit `config.js`. To rename the app itself too, change the name in `index.html` 
 | --- | --- |
 | `config.js` | Watermark and hashtags |
 | `js/recipe.js` | Picks each day's machine, style, colours and ending, and lists what can be chosen |
-| `js/machines.js` | The 16 machines |
+| `js/machines.js` | The 17 machines |
 | `js/beads.js` | The bead dance |
 | `js/shape.js` | The walls: box, hexagon, circle |
 | `js/sim.js` | Ball physics, timing, explosions |
